@@ -1,5 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { useT } from '@/lib/i18n';
+import type { DictKey } from '@/lib/i18n';
 
 // 伏筆帳本（Plan 07A）：埋→收全生命週期一覽。computed_status 由後端 SQL 現算（真相來源）。
 // 展開一列＝埋點/回收點管理（加/刪 ref）；就地編輯名稱/真相/回收章。
@@ -11,11 +13,11 @@ type Foreshadow = {
 };
 type Ref = { foreshadow_id: string; chapter_id: string; beat_no: number; kind: 'plant' | 'payoff'; excerpt: string };
 
-const STATUS_META: Record<string, { label: string; color: string }> = {
-  planned: { label: '未埋', color: 'var(--muted)' },
-  planted: { label: '已埋', color: 'var(--bronze)' },
-  paid: { label: '已收', color: 'var(--verd)' },
-  orphan: { label: '孤兒', color: 'var(--danger)' },
+const STATUS_KEY: Record<string, { labelKey: DictKey; color: string }> = {
+  planned: { labelKey: 'foreshadow.statusPlanned', color: 'var(--muted)' },
+  planted: { labelKey: 'foreshadow.statusPlanted', color: 'var(--bronze)' },
+  paid: { labelKey: 'foreshadow.statusPaid', color: 'var(--verd)' },
+  orphan: { labelKey: 'foreshadow.statusOrphan', color: 'var(--danger)' },
 };
 
 async function api(path: string, init?: RequestInit) {
@@ -25,6 +27,7 @@ async function api(path: string, init?: RequestInit) {
 }
 
 export default function ForeshadowLedger({ projectId }: { projectId: string }) {
+  const t = useT();
   const [items, setItems] = useState<Foreshadow[]>([]);
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -44,11 +47,11 @@ export default function ForeshadowLedger({ projectId }: { projectId: string }) {
 
   const chapterLabel = useCallback(
     (id: string | null) => {
-      if (!id) return '（未指定）';
+      if (!id) return t('common.unspecified');
       const c = chapters.find((x) => x.id === id);
-      return c ? `第 ${c.display_no} 章〈${c.title}〉` : '（章已刪）';
+      return c ? t('foreshadow.chapterLabel', { n: c.display_no, title: c.title }) : t('foreshadow.chapterDeleted');
     },
-    [chapters],
+    [chapters, t],
   );
 
   async function loadRefs(id: string) {
@@ -102,10 +105,10 @@ export default function ForeshadowLedger({ projectId }: { projectId: string }) {
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left border-b" style={{ borderColor: 'var(--line)' }}>
-              <th className="p-3 label">伏筆</th>
-              <th className="p-3 label">狀態</th>
-              <th className="p-3 label">埋點</th>
-              <th className="p-3 label">回收章</th>
+              <th className="p-3 label">{t('foreshadow.tableHeadName')}</th>
+              <th className="p-3 label">{t('foreshadow.tableHeadStatus')}</th>
+              <th className="p-3 label">{t('foreshadow.tableHeadPlants')}</th>
+              <th className="p-3 label">{t('foreshadow.tableHeadPayoff')}</th>
               <th className="p-3 label"></th>
             </tr>
           </thead>
@@ -120,7 +123,7 @@ export default function ForeshadowLedger({ projectId }: { projectId: string }) {
                 onRemoveRef={(chapterId, kind, beatNo) => removeRef(f.id, chapterId, kind, beatNo)} />
             ))}
             {items.length === 0 && (
-              <tr><td colSpan={5} className="hint p-4">還沒有伏筆——按下面「＋ 新伏筆」開第一條。</td></tr>
+              <tr><td colSpan={5} className="hint p-4">{t('foreshadow.emptyHint')}</td></tr>
             )}
           </tbody>
         </table>
@@ -128,7 +131,7 @@ export default function ForeshadowLedger({ projectId }: { projectId: string }) {
       {creating ? (
         <NewForeshadowForm chapters={chapters} onAdd={createForeshadow} onCancel={() => setCreating(false)} />
       ) : (
-        <button className="btn-primary" onClick={() => setCreating(true)}>＋ 新伏筆</button>
+        <button className="btn-primary" onClick={() => setCreating(true)}>{t('foreshadow.newButton')}</button>
       )}
     </div>
   );
@@ -143,12 +146,13 @@ function LedgerRow(props: {
   onAddRef: (chapterId: string, kind: 'plant' | 'payoff', beatNo: string, excerpt: string) => void;
   onRemoveRef: (chapterId: string, kind: 'plant' | 'payoff', beatNo: number) => void;
 }) {
+  const t = useT();
   const { f } = props;
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(f.name);
   const [truthMd, setTruthMd] = useState(f.truth_md);
   const [payoffChapterId, setPayoffChapterId] = useState(f.payoff_chapter_id ?? '');
-  const meta = STATUS_META[f.computed_status] ?? STATUS_META.planned;
+  const meta = STATUS_KEY[f.computed_status] ?? STATUS_KEY.planned;
 
   function commit() {
     setEditing(false);
@@ -165,25 +169,25 @@ function LedgerRow(props: {
         <td className="p-3 align-top">
           {editing ? (
             <div className="grid gap-1.5 min-w-[220px]">
-              <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="伏筆名" />
+              <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('foreshadow.namePlaceholder')} />
               <textarea className="input" rows={2} value={truthMd} onChange={(e) => setTruthMd(e.target.value)}
-                placeholder="真相（AI 回收用，讀者不可見）" />
+                placeholder={t('foreshadow.truthPlaceholder')} />
             </div>
           ) : (
-            <button className="font-semibold text-left cursor-text" onClick={() => setEditing(true)} title="點擊編輯">{f.name}</button>
+            <button className="font-semibold text-left cursor-text" onClick={() => setEditing(true)} title={t('common.clickToEditTooltip')}>{f.name}</button>
           )}
         </td>
         <td className="p-3 align-top">
           <span className="tag-chip" style={{ background: 'transparent', border: `1px solid ${meta.color}`, color: meta.color }}>
-            {meta.label}
+            {t(meta.labelKey)}
           </span>
         </td>
         <td className="p-3 align-top hint meta-num">{f.plants}</td>
         <td className="p-3 align-top">
           {editing ? (
             <select className="input" value={payoffChapterId} onChange={(e) => setPayoffChapterId(e.target.value)}>
-              <option value="">（未指定）</option>
-              {props.chapters.map((c) => (<option key={c.id} value={c.id}>第 {c.display_no} 章〈{c.title}〉</option>))}
+              <option value="">{t('common.unspecified')}</option>
+              {props.chapters.map((c) => (<option key={c.id} value={c.id}>{t('foreshadow.chapterLabel', { n: c.display_no, title: c.title })}</option>))}
             </select>
           ) : (
             <span className="hint">{props.chapterLabel(f.payoff_chapter_id)}</span>
@@ -193,13 +197,13 @@ function LedgerRow(props: {
           <div className="flex gap-1.5 justify-end">
             {editing ? (
               <>
-                <button className="icon-btn" title="存" onClick={commit}>✓</button>
-                <button className="icon-btn" title="取消" onClick={cancel}>×</button>
+                <button className="icon-btn" title={t('foreshadow.saveTooltip')} onClick={commit}>✓</button>
+                <button className="icon-btn" title={t('common.cancel')} onClick={cancel}>×</button>
               </>
             ) : (
               <>
-                <button className="icon-btn" title="埋點/回收管理" onClick={props.onToggle}>{props.expanded ? '收合' : '埋點'}</button>
-                <button className="icon-btn" title="封存（可復原）" onClick={props.onArchive}>🗄</button>
+                <button className="icon-btn" title={t('foreshadow.manageTooltip')} onClick={props.onToggle}>{props.expanded ? t('foreshadow.collapseButton') : t('foreshadow.expandButton')}</button>
+                <button className="icon-btn" title={t('common.archiveTooltip')} onClick={props.onArchive}>🗄</button>
               </>
             )}
           </div>
@@ -222,6 +226,7 @@ function RefsPanel(props: {
   onAddRef: (chapterId: string, kind: 'plant' | 'payoff', beatNo: string, excerpt: string) => void;
   onRemoveRef: (chapterId: string, kind: 'plant' | 'payoff', beatNo: number) => void;
 }) {
+  const t = useT();
   const [chapterId, setChapterId] = useState('');
   const [kind, setKind] = useState<'plant' | 'payoff'>('plant');
   const [beatNo, setBeatNo] = useState('');
@@ -229,30 +234,30 @@ function RefsPanel(props: {
 
   return (
     <div className="panel-wash p-3 grid gap-2">
-      {props.refs.length === 0 && <p className="hint">還沒有埋點或回收點</p>}
+      {props.refs.length === 0 && <p className="hint">{t('foreshadow.noRefsHint')}</p>}
       {props.refs.map((r) => (
         <div key={`${r.chapter_id}-${r.kind}-${r.beat_no}`} className="fact-row">
-          <span className="tag-chip">{r.kind === 'plant' ? '埋' : '收'}</span>
+          <span className="tag-chip">{r.kind === 'plant' ? t('foreshadow.kindPlantChip') : t('foreshadow.kindPayoffChip')}</span>
           <span className="flex-1 min-w-0">
-            {props.chapterLabel(r.chapter_id)}{r.beat_no ? `・第 ${r.beat_no} 拍` : ''}{r.excerpt ? `：${r.excerpt}` : ''}
+            {props.chapterLabel(r.chapter_id)}{r.beat_no ? t('foreshadow.refBeatSuffix', { n: r.beat_no }) : ''}{r.excerpt ? t('foreshadow.refExcerptSuffix', { excerpt: r.excerpt }) : ''}
           </span>
-          <button className="icon-btn" title="移除" onClick={() => props.onRemoveRef(r.chapter_id, r.kind, r.beat_no)}>🗄</button>
+          <button className="icon-btn" title={t('foreshadow.removeRefTooltip')} onClick={() => props.onRemoveRef(r.chapter_id, r.kind, r.beat_no)}>🗄</button>
         </div>
       ))}
       <div className="flex flex-wrap gap-1.5 items-center">
         <select className="input w-auto" value={chapterId} onChange={(e) => setChapterId(e.target.value)}>
-          <option value="">選章…</option>
-          {props.chapters.map((c) => (<option key={c.id} value={c.id}>第 {c.display_no} 章〈{c.title}〉</option>))}
+          <option value="">{t('foreshadow.selectChapterPlaceholder')}</option>
+          {props.chapters.map((c) => (<option key={c.id} value={c.id}>{t('foreshadow.chapterLabel', { n: c.display_no, title: c.title })}</option>))}
         </select>
         <select className="input w-auto" value={kind} onChange={(e) => setKind(e.target.value as 'plant' | 'payoff')}>
-          <option value="plant">埋</option>
-          <option value="payoff">收</option>
+          <option value="plant">{t('foreshadow.kindPlantChip')}</option>
+          <option value="payoff">{t('foreshadow.kindPayoffChip')}</option>
         </select>
-        <input className="input w-20" placeholder="拍#" value={beatNo} onChange={(e) => setBeatNo(e.target.value)} />
-        <input className="input flex-1 min-w-[140px]" placeholder="摘錄（選填）" value={excerpt} onChange={(e) => setExcerpt(e.target.value)} />
+        <input className="input w-20" placeholder={t('foreshadow.beatNumberPlaceholder')} value={beatNo} onChange={(e) => setBeatNo(e.target.value)} />
+        <input className="input flex-1 min-w-[140px]" placeholder={t('foreshadow.excerptPlaceholder')} value={excerpt} onChange={(e) => setExcerpt(e.target.value)} />
         <button className="btn-primary"
           onClick={() => { if (chapterId) { props.onAddRef(chapterId, kind, beatNo, excerpt); setChapterId(''); setBeatNo(''); setExcerpt(''); } }}>
-          ＋ 加點
+          {t('foreshadow.addRefButton')}
         </button>
       </div>
     </div>
@@ -262,20 +267,21 @@ function RefsPanel(props: {
 function NewForeshadowForm(props: {
   chapters: Chapter[]; onAdd: (name: string, truthMd: string, payoffChapterId: string) => void; onCancel: () => void;
 }) {
+  const t = useT();
   const [name, setName] = useState('');
   const [truthMd, setTruthMd] = useState('');
   const [payoffChapterId, setPayoffChapterId] = useState('');
   return (
     <div className="panel p-3 grid gap-2">
-      <input className="input" placeholder="伏筆名" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-      <textarea className="input" rows={2} placeholder="真相（AI 回收用，讀者不可見）" value={truthMd} onChange={(e) => setTruthMd(e.target.value)} />
+      <input className="input" placeholder={t('foreshadow.namePlaceholder')} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+      <textarea className="input" rows={2} placeholder={t('foreshadow.truthPlaceholder')} value={truthMd} onChange={(e) => setTruthMd(e.target.value)} />
       <select className="input" value={payoffChapterId} onChange={(e) => setPayoffChapterId(e.target.value)}>
-        <option value="">回收章（未指定）</option>
-        {props.chapters.map((c) => (<option key={c.id} value={c.id}>第 {c.display_no} 章〈{c.title}〉</option>))}
+        <option value="">{t('foreshadow.payoffUnspecifiedOption')}</option>
+        {props.chapters.map((c) => (<option key={c.id} value={c.id}>{t('foreshadow.chapterLabel', { n: c.display_no, title: c.title })}</option>))}
       </select>
       <div className="flex gap-2">
-        <button className="btn-primary" onClick={() => props.onAdd(name, truthMd, payoffChapterId)}>建立</button>
-        <button className="icon-btn" onClick={props.onCancel}>取消</button>
+        <button className="btn-primary" onClick={() => props.onAdd(name, truthMd, payoffChapterId)}>{t('foreshadow.createButton')}</button>
+        <button className="icon-btn" onClick={props.onCancel}>{t('common.cancel')}</button>
       </div>
     </div>
   );

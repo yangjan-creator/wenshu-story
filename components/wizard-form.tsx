@@ -1,15 +1,17 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { deriveLengthPlan } from '@/lib/length-plan';
+import { useT } from '@/lib/i18n';
 
 // 建專案精靈第一關＝篇幅計畫（SPEC P-5「展開設定」）：即時反推配額。
 export default function WizardForm() {
+  const t = useT();
   const [name, setName] = useState('');
   const [targetWan, setTargetWan] = useState(100);
   const [vols, setVols] = useState([
-    { title: '第一幕', share: 0.33 },
-    { title: '第二幕', share: 0.33 },
-    { title: '第三幕', share: 0.34 },
+    { title: t('wizard.defaultVolume1'), share: 0.33 },
+    { title: t('wizard.defaultVolume2'), share: 0.33 },
+    { title: t('wizard.defaultVolume3'), share: 0.34 },
   ]);
   const [busy, setBusy] = useState(false);
 
@@ -52,12 +54,12 @@ export default function WizardForm() {
   return (
     <div className="grid gap-6">
       <label className="grid gap-1.5">
-        <span className="label">書名</span>
+        <span className="label">{t('wizard.bookNameLabel')}</span>
         <input className="input w-full" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       </label>
 
       <label className="grid gap-1.5">
-        <span className="label">目標長度（萬字）</span>
+        <span className="label">{t('wizard.targetLengthLabel')}</span>
         <input
           type="number"
           min={1}
@@ -65,11 +67,11 @@ export default function WizardForm() {
           value={targetWan}
           onChange={(e) => setTargetWan(+e.target.value)}
         />
-        <span className="hint">章固定 2,500–3,000 字、每章 2–3 拍（可日後於展開設定調整）</span>
+        <span className="hint">{t('wizard.targetLengthHint')}</span>
       </label>
 
       <div className="grid gap-2">
-        <span className="label">卷／幕 佔比（總和＝1）</span>
+        <span className="label">{t('wizard.volumeShareLabel')}</span>
         {vols.map((v, i) => (
           <div key={i} className="flex gap-2">
             <input className="input flex-1" value={v.title} onChange={(e) => setVol(i, { title: e.target.value })} />
@@ -88,17 +90,19 @@ export default function WizardForm() {
 
       {plan ? (
         <div className="panel-wash p-4 text-sm meta-num">
-          <div className="label mb-1" style={{ color: 'var(--bronze)' }}>反推配額（程式算的，AI 不參與）</div>
-          約 <b>{plan.chaptersNeeded} 章</b>（2,500–3,000 字/章）· <b>{plan.beatsNeeded} 拍</b> · 每拍 ≈ {plan.wordsPerBeat} 字
+          <div className="label mb-1" style={{ color: 'var(--bronze)' }}>{t('wizard.planHeader')}</div>
+          {t('wizard.planAbout')}<b>{t('wizard.planChaptersBold', { n: plan.chaptersNeeded })}</b>
+          {t('wizard.planMid')}<b>{t('wizard.planBeatsBold', { n: plan.beatsNeeded })}</b>
+          {t('wizard.planTail', { n: plan.wordsPerBeat })}
           <br />
-          {plan.perVolume.map((v) => `${v.title} ${v.chapters} 章`).join('｜')}
+          {plan.perVolume.map((v) => t('wizard.perVolumeLine', { title: v.title, chapters: v.chapters })).join('｜')}
         </div>
       ) : (
-        <p className="hint" style={{ color: 'var(--danger)' }}>卷佔比總和須等於 1</p>
+        <p className="hint" style={{ color: 'var(--danger)' }}>{t('wizard.shareErrorHint')}</p>
       )}
 
       <button className="btn-primary" onClick={create} disabled={!name || !plan || busy}>
-        {busy ? '建立中…' : '建立這本書'}
+        {busy ? t('wizard.creatingButton') : t('wizard.createButton')}
       </button>
     </div>
   );

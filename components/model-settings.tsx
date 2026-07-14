@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { useT } from '@/lib/i18n';
 
 // 後台模型選擇（老爹 2026-07-12 拍）：主力（真正生成）＋小分類（調度/機械）各自可選。
 // 讀取順序：本頁存的 settings > Railway env 預設。
@@ -14,6 +15,7 @@ function ModelPicker(props: {
   value: string;
   onChange: (v: string) => void;
 }) {
+  const t = useT();
   const isCustom = !props.options.includes(props.value);
   const [customOn, setCustomOn] = useState(isCustom);
   useEffect(() => setCustomOn(!props.options.includes(props.value)), [props.value, props.options]);
@@ -35,13 +37,13 @@ function ModelPicker(props: {
         {props.options.map((o) => (
           <option key={o} value={o}>{o}</option>
         ))}
-        <option value={CUSTOM}>自訂模型名…</option>
+        <option value={CUSTOM}>{t('modelSettings.customOption')}</option>
       </select>
       {customOn && (
         <input
           className="input w-full"
           value={props.value}
-          placeholder="輸入完整模型名（例：gemini-4-flash）"
+          placeholder={t('modelSettings.customPlaceholder')}
           onChange={(e) => props.onChange(e.target.value)}
         />
       )}
@@ -50,6 +52,7 @@ function ModelPicker(props: {
 }
 
 export default function ModelSettings() {
+  const t = useT();
   const [main, setMain] = useState('');
   const [lite, setLite] = useState('');
   const [state, setState] = useState<'loading' | 'idle' | 'saving' | 'saved' | 'error'>('loading');
@@ -76,29 +79,29 @@ export default function ModelSettings() {
     if (r.ok) setTimeout(() => setState('idle'), 1800);
   }
 
-  if (state === 'loading') return <p className="hint">載入中…</p>;
+  if (state === 'loading') return <p className="hint">{t('common.loading')}</p>;
   return (
     <div className="grid gap-6">
       <ModelPicker
-        label="主力生成模型"
-        hint="真正寫正文、排綱、審稿的模型——文筆與長上下文吃這顆"
+        label={t('modelSettings.mainModelLabel')}
+        hint={t('modelSettings.mainModelHint')}
         options={MAIN_OPTIONS}
         value={main}
         onChange={setMain}
       />
       <ModelPicker
-        label="調度小模型"
-        hint="小分類工作：意圖路由、tag 標註、機械比對——快而便宜"
+        label={t('modelSettings.liteModelLabel')}
+        hint={t('modelSettings.liteModelHint')}
         options={LITE_OPTIONS}
         value={lite}
         onChange={setLite}
       />
       <div className="flex items-center gap-3">
         <button className="btn-primary" onClick={save} disabled={!main || !lite || state === 'saving'}>
-          {state === 'saving' ? '儲存中…' : '儲存'}
+          {state === 'saving' ? t('common.saving') : t('common.save')}
         </button>
-        {state === 'saved' && <span className="hint" style={{ color: 'var(--verd)' }}>✓ 已儲存，之後生成即用新模型</span>}
-        {state === 'error' && <span className="hint" style={{ color: 'var(--danger)' }}>儲存失敗，再試一次</span>}
+        {state === 'saved' && <span className="hint" style={{ color: 'var(--verd)' }}>{t('modelSettings.savedHint')}</span>}
+        {state === 'error' && <span className="hint" style={{ color: 'var(--danger)' }}>{t('modelSettings.errorHint')}</span>}
       </div>
     </div>
   );

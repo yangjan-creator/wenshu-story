@@ -1,6 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { isCompositionEnter } from '@/lib/ime';
+import { useT } from '@/lib/i18n';
+import type { DictKey } from '@/lib/i18n';
 
 // AI 工作框（Plan 06）：右下角可收合對話面板。輸入指令 → 後端 router 判模式 → 生成類落提案卡，
 // 接受才入文（沿用 writer.tsx 全提案制）；ask 模式直接回答＋來源引句。
@@ -15,13 +17,13 @@ type Msg = {
 };
 type Proposal = { id: string; kind: string; payload: any; author: string; status: string };
 
-const KIND_LABEL: Record<string, string> = {
-  'text-append': '新寫段落',
-  'text-revision': '修訂',
-  'chapter-split': '拆章',
-  'chapter-insert': '插入新章',
-  'chapter-restructure': '跨章結構重整',
-  'card-create': '新人物卡',
+const KIND_KEY: Record<string, DictKey> = {
+  'text-append': 'chat.kindTextAppend',
+  'text-revision': 'chat.kindTextRevision',
+  'chapter-split': 'chat.kindChapterSplit',
+  'chapter-insert': 'chat.kindChapterInsert',
+  'chapter-restructure': 'chat.kindChapterRestructure',
+  'card-create': 'chat.kindCardCreate',
 };
 
 async function api(path: string, init?: RequestInit) {
@@ -32,6 +34,7 @@ async function api(path: string, init?: RequestInit) {
 }
 
 export default function ChatDock({ projectId, chapterId, chapterTitle }: { projectId: string; chapterId?: string; chapterTitle?: string }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [visible, setVisible] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -43,8 +46,8 @@ export default function ChatDock({ projectId, chapterId, chapterTitle }: { proje
 
   useEffect(() => {
     if (!open) { setVisible(false); return; }
-    const t = requestAnimationFrame(() => setVisible(true));
-    return () => cancelAnimationFrame(t);
+    const raf = requestAnimationFrame(() => setVisible(true));
+    return () => cancelAnimationFrame(raf);
   }, [open]);
 
   useEffect(() => {
@@ -83,7 +86,7 @@ export default function ChatDock({ projectId, chapterId, chapterTitle }: { proje
       const { reply, proposals, clarify, sources } = j.data;
       setMessages((m) => [...m, { id: `local-${Date.now()}-a`, role: 'ai', text: reply, liveProposals: proposals, clarify, sources }]);
     } catch (e: any) {
-      setMessages((m) => [...m, { id: `local-${Date.now()}-err`, role: 'ai', text: 'AI 回應失敗：' + e.message }]);
+      setMessages((m) => [...m, { id: `local-${Date.now()}-err`, role: 'ai', text: t('chat.errorReplyPrefix') + e.message }]);
     }
     setPending(false);
   }
@@ -93,7 +96,7 @@ export default function ChatDock({ projectId, chapterId, chapterTitle }: { proje
   if (!open) {
     return (
       <button className="btn-primary fixed z-50" style={{ bottom: 24, right: 24, boxShadow: 'var(--shadow-lg)' }} onClick={openPanel}>
-        ✦ 跟 AI 說話
+        {t('chat.openButton')}
       </button>
     );
   }
@@ -109,14 +112,14 @@ export default function ChatDock({ projectId, chapterId, chapterTitle }: { proje
       }}
     >
       <div className="flex items-center gap-2 p-3" style={{ borderBottom: '1px solid var(--line)' }}>
-        <span className="label flex-1">✦ AI 工作框</span>
+        <span className="label flex-1">{t('chat.panelTitle')}</span>
         {chapterId && chapterTitle && <span className="tag-chip">＠{chapterTitle}</span>}
-        <button className="icon-btn" aria-label="關閉" onClick={() => setOpen(false)}>✕</button>
+        <button className="icon-btn" aria-label={t('chat.closeAriaLabel')} onClick={() => setOpen(false)}>✕</button>
       </div>
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 grid gap-2.5" aria-live="polite">
         {messages.length === 0 && (
-          <p className="hint p-1">{chapterId ? '跟 AI 說要做什麼，例如「這章薄弱，編成兩章」。' : '問設定、下指令…'}</p>
+          <p className="hint p-1">{chapterId ? t('chat.emptyHintWithChapter') : t('chat.emptyHintNoChapter')}</p>
         )}
         {messages.map((m) => (
           <div key={m.id} className={m.role === 'user' ? 'flex justify-end' : 'flex justify-start'}>
@@ -136,13 +139,13 @@ export default function ChatDock({ projectId, chapterId, chapterTitle }: { proje
       </div>
 
       <div className="p-3" style={{ borderTop: '1px solid var(--line)' }}>
-        {pending && <p className="hint mb-1.5">AI 思考中…</p>}
+        {pending && <p className="hint mb-1.5">{t('chat.thinking')}</p>}
         <div className="flex gap-2">
           <input ref={inputRef} className="input flex-1" value={input} disabled={pending}
-            placeholder={chapterId ? '跟 AI 說要做什麼…（例：這章薄弱，編成兩章）' : '問設定、下指令…'}
+            placeholder={chapterId ? t('chat.inputPlaceholderWithChapter') : t('chat.emptyHintNoChapter')}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !isCompositionEnter(e)) send(); }} />
-          <button className="btn-primary shrink-0" aria-label="送出" disabled={pending || !input.trim()} onClick={send}>↑</button>
+          <button className="btn-primary shrink-0" aria-label={t('chat.sendAriaLabel')} disabled={pending || !input.trim()} onClick={send}>↑</button>
         </div>
       </div>
     </div>
@@ -150,6 +153,7 @@ export default function ChatDock({ projectId, chapterId, chapterTitle }: { proje
 }
 
 function ProposalCard({ p }: { p: Proposal }) {
+  const t = useT();
   const [state, setState] = useState<'pending' | 'applied' | 'rejected' | 'error'>('pending');
   const [err, setErr] = useState('');
 
@@ -169,29 +173,29 @@ function ProposalCard({ p }: { p: Proposal }) {
 
   return (
     <div className="panel p-3" style={{ borderLeft: '4px solid var(--bronze)' }}>
-      <div className="label mb-1.5" style={{ color: 'var(--bronze)' }}>AI 提案（{KIND_LABEL[p.kind] ?? p.kind}）</div>
+      <div className="label mb-1.5" style={{ color: 'var(--bronze)' }}>{t('chat.proposalHeader', { kind: KIND_KEY[p.kind] ? t(KIND_KEY[p.kind]) : p.kind })}</div>
 
       {p.kind === 'chapter-split' ? (
         <div className="grid gap-1 text-sm">
-          <div><b>{p.payload.chapter_a.title}</b><span className="hint"> · {p.payload.chapter_a.beats.length} 拍</span></div>
-          <div><b>{p.payload.chapter_b.title}</b><span className="hint"> · {p.payload.chapter_b.beats.length} 拍</span></div>
-          {p.payload.new_plot_points?.length > 0 && <div className="hint">新增伏筆 {p.payload.new_plot_points.length} 條</div>}
+          <div><b>{p.payload.chapter_a.title}</b><span className="hint">{t('chat.beatsCountSuffix', { n: p.payload.chapter_a.beats.length })}</span></div>
+          <div><b>{p.payload.chapter_b.title}</b><span className="hint">{t('chat.beatsCountSuffix', { n: p.payload.chapter_b.beats.length })}</span></div>
+          {p.payload.new_plot_points?.length > 0 && <div className="hint">{t('chat.newForeshadowsCount', { n: p.payload.new_plot_points.length })}</div>}
           {p.payload.seam_note && <div className="hint">{p.payload.seam_note}</div>}
         </div>
       ) : p.kind === 'chapter-insert' ? (
         <div className="grid gap-1 text-sm">
-          <div><b>新章：{p.payload.title}</b><span className="hint"> · {p.payload.beats?.length ?? 0} 拍</span></div>
+          <div><b>{t('chat.newChapterPrefix')}{p.payload.title}</b><span className="hint">{t('chat.beatsCountSuffix', { n: p.payload.beats?.length ?? 0 })}</span></div>
           <div className="hint whitespace-pre-wrap">{p.payload.outline_md}</div>
         </div>
       ) : p.kind === 'chapter-restructure' ? (
         <div className="grid gap-1 text-sm">
-          <div><b>{p.payload.title}</b><span className="hint"> · {p.payload.beats?.length ?? 0} 拍</span></div>
+          <div><b>{p.payload.title}</b><span className="hint">{t('chat.beatsCountSuffix', { n: p.payload.beats?.length ?? 0 })}</span></div>
           <div className="hint">{p.payload.reason}</div>
           <div className="hint whitespace-pre-wrap">{p.payload.outline_md}</div>
         </div>
       ) : p.kind === 'card-create' ? (
         <div className="grid gap-1 text-sm">
-          <div><b>{p.payload.name}</b>{p.payload.aliases?.length > 0 && <span className="hint"> · 別名：{p.payload.aliases.join('、')}</span>}</div>
+          <div><b>{p.payload.name}</b>{p.payload.aliases?.length > 0 && <span className="hint">{t('common.aliasesPrefix')}{p.payload.aliases.join('、')}</span>}</div>
           <ul className="grid gap-1 pl-4 list-disc">
             {(p.payload.facts ?? []).map((f: any, i: number) => <li key={i}>{f.text}</li>)}
           </ul>
@@ -207,13 +211,13 @@ function ProposalCard({ p }: { p: Proposal }) {
 
       {state === 'pending' && (
         <div className="flex gap-2 mt-2.5">
-          <button className="btn-primary text-sm py-1.5" onClick={accept}>接受</button>
-          <button className="icon-btn" onClick={reject}>拒絕</button>
+          <button className="btn-primary text-sm py-1.5" onClick={accept}>{t('common.accept')}</button>
+          <button className="icon-btn" onClick={reject}>{t('common.reject')}</button>
         </div>
       )}
-      {state === 'applied' && <p className="hint mt-2" style={{ color: 'var(--verd)' }}>✓ 已套用</p>}
-      {state === 'rejected' && <p className="hint mt-2">已拒絕</p>}
-      {state === 'error' && <p className="hint mt-2" style={{ color: 'var(--danger)' }}>套用失敗：{err}</p>}
+      {state === 'applied' && <p className="hint mt-2" style={{ color: 'var(--verd)' }}>{t('chat.appliedToast')}</p>}
+      {state === 'rejected' && <p className="hint mt-2">{t('chat.rejectedToast')}</p>}
+      {state === 'error' && <p className="hint mt-2" style={{ color: 'var(--danger)' }}>{t('chat.applyFailedPrefix')}{err}</p>}
     </div>
   );
 }

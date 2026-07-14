@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CARD_TYPE_META, CARD_TYPE_ORDER } from '@/lib/card-colors';
 import { isCompositionEnter } from '@/lib/ime';
 import { sortCards, type SortMode } from '@/lib/card-sort';
+import { useLang, useT } from '@/lib/i18n';
+import type { DictKey } from '@/lib/i18n';
 
 // 卡庫工作台（Plan 02）：左=過濾+卡列表、右=卡詳情（就地編輯/事實條拖排/封存/tag/別名/升正典）。
 // §18.4：就地編輯 Enter 存 Esc 退；拖曳=HTML5 drag＋↑↓鍵盤備援（手機用按鈕）。
@@ -16,8 +18,8 @@ type CalibrateFinding = { factId: string; verdict: 'ok' | 'violation' | 'stale' 
 type CalibrateReport = { report: CalibrateFinding[]; checkedAt: string; factUpdateProposalIds: string[] };
 type FactUpdateProposal = { id: string; payload: { cardId: string; factId: string | null; newText: string; evidence?: { quote?: string } } };
 
-const CALIBRATE_VERDICT_LABEL: Record<CalibrateFinding['verdict'], string> = {
-  ok: '✓ 相符', violation: '✗ 矛盾', stale: '△ 過時', unanchored: '？找不到佐證',
+const CALIBRATE_VERDICT_KEY: Record<CalibrateFinding['verdict'], DictKey> = {
+  ok: 'cards.verdictOk', violation: 'cards.verdictViolation', stale: 'cards.verdictStale', unanchored: 'cards.verdictUnanchored',
 };
 const CALIBRATE_VERDICT_COLOR: Record<CalibrateFinding['verdict'], string> = {
   ok: 'var(--verd-deep)', violation: 'var(--danger)', stale: 'var(--bronze)', unanchored: 'var(--muted)',
@@ -58,6 +60,7 @@ function FactRow(props: {
   onEdit: (text: string) => void; onArchive: () => void; onMove: (dir: -1 | 1) => void;
   onDragStart: () => void; onDragOver: (e: React.DragEvent) => void; onDrop: () => void; dragging: boolean;
 }) {
+  const t = useT();
   const [editing, setEditing] = useState(false);
   const f = props.fact;
   return (
@@ -68,26 +71,26 @@ function FactRow(props: {
       onDragOver={props.onDragOver}
       onDrop={props.onDrop}
     >
-      <span className="hint select-none cursor-grab pt-0.5" title="拖曳排序">⠿</span>
+      <span className="hint select-none cursor-grab pt-0.5" title={t('cards.dragToSortTooltip')}>⠿</span>
       <div className="flex-1 min-w-0">
         {editing ? (
           <InlineEdit value={f.text} multiline autoFocus onSave={(t) => { setEditing(false); props.onEdit(t); }} onCancel={() => setEditing(false)} />
         ) : (
-          <p className="text-[15px] leading-relaxed cursor-text" onClick={() => setEditing(true)} title="點擊編輯">
+          <p className="text-[15px] leading-relaxed cursor-text" onClick={() => setEditing(true)} title={t('common.clickToEditTooltip')}>
             {f.text}
             {f.evidence?.drifting === true && (
-              <span className="tag-chip ml-1.5" style={{ color: 'var(--danger)' }} title="正文佐證句已找不到，待校準">
-                ⚠ 證據已漂移
+              <span className="tag-chip ml-1.5" style={{ color: 'var(--danger)' }} title={t('cards.driftedTooltip')}>
+                {t('cards.driftedChip')}
               </span>
             )}
-            {f.tags.map((t) => (<span key={t} className="tag-chip ml-1.5">{t}</span>))}
+            {f.tags.map((tag) => (<span key={tag} className="tag-chip ml-1.5">{tag}</span>))}
           </p>
         )}
       </div>
       <div className="flex gap-0.5 shrink-0">
-        <button className="icon-btn" title="上移" disabled={props.index === 0} onClick={() => props.onMove(-1)}>↑</button>
-        <button className="icon-btn" title="下移" disabled={props.index === props.total - 1} onClick={() => props.onMove(1)}>↓</button>
-        <button className="icon-btn" title="封存（可復原）" onClick={props.onArchive}>🗄</button>
+        <button className="icon-btn" title={t('cards.moveUpTooltip')} disabled={props.index === 0} onClick={() => props.onMove(-1)}>↑</button>
+        <button className="icon-btn" title={t('cards.moveDownTooltip')} disabled={props.index === props.total - 1} onClick={() => props.onMove(1)}>↓</button>
+        <button className="icon-btn" title={t('common.archiveTooltip')} onClick={props.onArchive}>🗄</button>
       </div>
     </div>
   );
@@ -95,6 +98,8 @@ function FactRow(props: {
 
 /* ── 主工作台 ── */
 export default function CardsWorkbench({ projectId, projectName }: { projectId: string; projectName: string }) {
+  const t = useT();
+  const lang = useLang();
   const [cards, setCards] = useState<Card[]>([]);
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -145,7 +150,7 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
 
   async function restoreCard(id: string) {
     await api(`/api/cards/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'draft' }) });
-    say('已復原為草稿');
+    say(t('common.restoredToDraftToast'));
     await Promise.all([loadArchived(), loadList()]);
   }
 
@@ -171,11 +176,11 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
     setSel({ ...sel, fields: nextFields });
     try {
       await api(`/api/cards/${sel.id}`, { method: 'PATCH', body: JSON.stringify({ fields: nextFields }) });
-      say(next > 0 ? `重要度設為 ${next} 星` : '已清除重要度');
+      say(next > 0 ? t('cards.starsSetToast', { n: next }) : t('cards.starsClearedToast'));
       await loadList();
     } catch (e: any) {
       setSel((s) => (s ? { ...s, fields: prevFields } : s));
-      say('設定星級失敗：' + e.message);
+      say(t('cards.starsFailedPrefix') + e.message);
     }
   }
   async function addFact(text: string): Promise<boolean> {
@@ -188,7 +193,7 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
       await Promise.all([loadCard(sel.id), loadList()]);
       return true;
     } catch {
-      say('新增事實條失敗，再試一次');
+      say(t('cards.addFactFailedToast'));
       return false;
     }
   }
@@ -222,18 +227,18 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
       setCalibrateReport(j.data);
       await loadCardProposals();
       say(j.data.factUpdateProposalIds.length
-        ? `校準完成，新增 ${j.data.factUpdateProposalIds.length} 個更新提案待審`
-        : '校準完成，沒有發現問題');
-    } catch (e: any) { say('校準失敗：' + e.message); }
+        ? t('cards.calibrateDonePrefix', { n: j.data.factUpdateProposalIds.length })
+        : t('cards.calibrateDoneNone'));
+    } catch (e: any) { say(t('cards.calibrateFailedPrefix') + e.message); }
     setCalibrating(false);
   }
 
   async function acceptFactUpdate(id: string) {
     try {
       await api(`/api/proposals/${id}/accept`, { method: 'POST' });
-      say('✓ 已接受，卡片事實已更新');
+      say(t('cards.factUpdateAcceptedToast'));
       if (sel) await Promise.all([loadCard(sel.id), loadCardProposals(), loadList()]);
-    } catch (e: any) { say('接受失敗：' + e.message); }
+    } catch (e: any) { say(t('cards.acceptFailedPrefix') + e.message); }
   }
   async function rejectFactUpdate(id: string) {
     await api(`/api/proposals/${id}/reject`, { method: 'POST' });
@@ -259,42 +264,42 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
                     <span className="type-dot" style={{ ['--tc' as any]: m.cssVar }} />
                     <span className="flex-1 min-w-0 truncate font-semibold">{c.title}</span>
                     {c.fields?.stars > 0 && (
-                      <span className="shrink-0 meta-num" title={`重要度 ${c.fields.stars} 星（頻率+重要度）`} style={{ color: 'var(--amber, #d9a24a)', fontSize: 12 }}>
+                      <span className="shrink-0 meta-num" title={t('cards.importanceTooltip', { n: c.fields.stars })} style={{ color: 'var(--amber, #d9a24a)', fontSize: 12 }}>
                         {'★'.repeat(Math.min(5, c.fields.stars))}
                       </span>
                     )}
-                    <span className="hint meta-num shrink-0">{c.fact_count} 條</span>
-                    <button className="icon-btn shrink-0" title="復原為草稿" onClick={() => restoreCard(c.id)}>復原</button>
+                    <span className="hint meta-num shrink-0">{t('cards.factCountLabel', { n: c.fact_count ?? 0 })}</span>
+                    <button className="icon-btn shrink-0" title={t('common.restoreToDraftTooltip')} onClick={() => restoreCard(c.id)}>{t('common.restoreButton')}</button>
                   </div>
                 );
               })}
-              {archivedCards.length === 0 && <p className="hint p-3">封存區是空的。</p>}
+              {archivedCards.length === 0 && <p className="hint p-3">{t('common.archiveEmpty')}</p>}
             </div>
-            <button className="icon-btn text-left" onClick={() => setArchiveMode(false)}>← 回卡庫</button>
+            <button className="icon-btn text-left" onClick={() => setArchiveMode(false)}>{t('cards.backToLibraryList')}</button>
           </>
         ) : (
           <>
             <div className="flex flex-wrap gap-1.5">
-              {CARD_TYPE_ORDER.map((t) => {
-                const m = CARD_TYPE_META[t];
+              {CARD_TYPE_ORDER.map((ct) => {
+                const m = CARD_TYPE_META[ct];
                 return (
-                  <button key={t} className={`type-chip ${typeFilter === t ? 'on' : ''}`}
+                  <button key={ct} className={`type-chip ${typeFilter === ct ? 'on' : ''}`}
                     style={{ ['--tc' as any]: m.cssVar }}
-                    onClick={() => setTypeFilter(typeFilter === t ? null : t)}>
+                    onClick={() => setTypeFilter(typeFilter === ct ? null : ct)}>
                     {m.icon} {m.label}
                   </button>
                 );
               })}
             </div>
-            <input className="input w-full" placeholder="搜卡名 / 別名 / 事實條…" value={q}
+            <input className="input w-full" placeholder={t('cards.searchPlaceholder')} value={q}
               onChange={(e) => setQ(e.target.value)} />
             <div className="flex items-center gap-1.5">
-              <label htmlFor="card-sort-mode" className="hint">排序</label>
+              <label htmlFor="card-sort-mode" className="hint">{t('cards.sortLabel')}</label>
               <select id="card-sort-mode" className="input" style={{ width: 'auto' }}
                 value={sortMode} onChange={(e) => setSortMode(e.target.value as SortMode)}>
-                <option value="stars">星數</option>
-                <option value="type">種類</option>
-                <option value="title">首字</option>
+                <option value="stars">{t('cards.sortByStars')}</option>
+                <option value="type">{t('cards.sortByType')}</option>
+                <option value="title">{t('cards.sortByTitle')}</option>
               </select>
             </div>
             <div className="grid gap-1.5 max-h-[62vh] overflow-y-auto pr-1">
@@ -307,33 +312,33 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
                     onClick={() => loadCard(c.id)}>
                     <span className="type-dot" style={{ ['--tc' as any]: m.cssVar }} />
                     <span className="flex-1 min-w-0 truncate font-semibold">{c.title}</span>
-                    <span className="hint meta-num shrink-0">{c.fact_count} 條</span>
-                    {c.status === 'canon' && <span className="tag-chip shrink-0" title="正典：會進 AI 上下文">典</span>}
+                    <span className="hint meta-num shrink-0">{t('cards.factCountLabel', { n: c.fact_count ?? 0 })}</span>
+                    {c.status === 'canon' && <span className="tag-chip shrink-0" title={t('cards.canonTooltip')}>{t('cards.canonChip')}</span>}
                   </button>
                 );
               })}
-              {cards.length === 0 && <p className="hint p-3">沒有卡——按下面「＋ 新卡」開第一張。</p>}
+              {cards.length === 0 && <p className="hint p-3">{t('cards.emptyCardsHint')}</p>}
             </div>
             {creating ? (
               <div className="panel p-3 grid gap-2">
                 <div className="flex flex-wrap gap-1.5">
-                  {CARD_TYPE_ORDER.map((t) => {
-                    const m = CARD_TYPE_META[t];
+                  {CARD_TYPE_ORDER.map((ct) => {
+                    const m = CARD_TYPE_META[ct];
                     return (
-                      <button key={t} className={`type-chip ${newType === t ? 'on' : ''}`}
-                        style={{ ['--tc' as any]: m.cssVar }} onClick={() => setNewType(t)}>
+                      <button key={ct} className={`type-chip ${newType === ct ? 'on' : ''}`}
+                        style={{ ['--tc' as any]: m.cssVar }} onClick={() => setNewType(ct)}>
                         {m.icon} {m.label}
                       </button>
                     );
                   })}
                 </div>
-                <InlineEdit value="" placeholder="卡名（Enter 建立 / Esc 取消）" autoFocus
+                <InlineEdit value="" placeholder={t('cards.newCardNamePlaceholder')} autoFocus
                   onSave={createCard} onCancel={() => setCreating(false)} />
               </div>
             ) : (
-              <button className="btn-primary" onClick={() => setCreating(true)}>＋ 新卡</button>
+              <button className="btn-primary" onClick={() => setCreating(true)}>{t('cards.newCardButton')}</button>
             )}
-            <button className="icon-btn text-left" onClick={() => setArchiveMode(true)}>🗄 封存區</button>
+            <button className="icon-btn text-left" onClick={() => setArchiveMode(true)}>{t('common.archiveSectionButton')}</button>
           </>
         )}
       </div>
@@ -344,21 +349,21 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="hint mb-1">{meta.icon} {meta.label} · v{sel.version}</div>
-              <EditableTitle title={sel.title} onSave={(t) => patchCard({ title: t })} />
+              <EditableTitle title={sel.title} onSave={(v) => patchCard({ title: v })} />
               <AliasEditor aliases={sel.aliases} onSave={(a) => patchCard({ aliases: a })} />
               <StarPicker stars={sel.fields?.stars ?? 0} onSet={setStars} />
             </div>
             <div className="flex gap-2 shrink-0">
               {sel.status === 'draft' ? (
-                <button className="btn-primary" title="升正典後才進 AI 上下文與檢索" onClick={() => patchCard({ status: 'canon' })}>升正典</button>
+                <button className="btn-primary" title={t('cards.promoteToCanonTooltip')} onClick={() => patchCard({ status: 'canon' })}>{t('cards.promoteToCanonButton')}</button>
               ) : (
-                <span className="tag-chip self-center">正典</span>
+                <span className="tag-chip self-center">{t('cards.canonBadge')}</span>
               )}
               <button className="icon-btn" disabled={calibrating}
-                title="校準：RAG 撈提及本卡的正文，逐條核對事實是否仍相符" onClick={calibrate}>
-                {calibrating ? '校準中…' : '校準'}
+                title={t('cards.calibrateTooltip')} onClick={calibrate}>
+                {calibrating ? t('cards.calibratingButton') : t('cards.calibrateButton')}
               </button>
-              <button className="icon-btn" title="封存整卡（可復原）"
+              <button className="icon-btn" title={t('cards.archiveCardTooltip')}
                 onClick={async () => { await api(`/api/cards/${sel.id}`, { method: 'DELETE' }); setSel(null); loadList(); }}>🗄</button>
             </div>
           </div>
@@ -367,35 +372,35 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
           {calibrateReport && (
             <div className="panel-wash p-3 grid gap-1.5 text-sm">
               <div className="label">
-                校準報告　{new Date(calibrateReport.checkedAt).toLocaleString('zh-TW', { hour12: false })}
+                {t('cards.calibrateReportHeader')}{new Date(calibrateReport.checkedAt).toLocaleString(lang === 'en' ? 'en-US' : 'zh-TW', { hour12: false })}
               </div>
-              {calibrateReport.report.length === 0 && <p className="hint">沒有相關正文可比對，或本卡沒有事實條。</p>}
+              {calibrateReport.report.length === 0 && <p className="hint">{t('cards.calibrateReportEmpty')}</p>}
               {calibrateReport.report.map((f, i) => {
                 const fact = facts.find((x) => x.id === f.factId);
                 return (
                   <div key={i} className="flex items-start gap-2">
                     <span className="tag-chip shrink-0" style={{ color: CALIBRATE_VERDICT_COLOR[f.verdict] }}>
-                      {CALIBRATE_VERDICT_LABEL[f.verdict]}
+                      {t(CALIBRATE_VERDICT_KEY[f.verdict])}
                     </span>
-                    <span className="flex-1 min-w-0 text-xs">{fact?.text ?? f.factId}{f.reason ? `　— ${f.reason}` : ''}</span>
+                    <span className="flex-1 min-w-0 text-xs">{fact?.text ?? f.factId}{f.reason ? t('cards.calibrateReasonSuffix', { reason: f.reason }) : ''}</span>
                   </div>
                 );
               })}
               {calibrateReport.factUpdateProposalIds.length > 0 && (
-                <p className="hint text-xs">已新增 {calibrateReport.factUpdateProposalIds.length} 個更新提案，見下方「待審提案」。</p>
+                <p className="hint text-xs">{t('cards.calibrateNewProposalsHint', { n: calibrateReport.factUpdateProposalIds.length })}</p>
               )}
             </div>
           )}
 
           <div className="grid gap-1">
-            <div className="label mb-1">原子事實條（{facts.length}）<span className="hint font-normal ml-2">點文字編輯 · ⠿ 拖曳排序 · 行內 #tag 自動摘取</span></div>
+            <div className="label mb-1">{t('cards.factsHeader', { n: facts.length })}<span className="hint font-normal ml-2">{t('cards.factsHeaderHint')}</span></div>
             {facts.map((f, i) => (
               <FactRow key={f.id} fact={f} index={i} total={facts.length}
                 dragging={dragId === f.id}
                 onDragStart={() => setDragId(f.id)}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={() => { if (dragId && dragId !== f.id) reorderTo(dragId, f.id); setDragId(null); }}
-                onEdit={(t) => editFact(f.id, t)}
+                onEdit={(v) => editFact(f.id, v)}
                 onArchive={() => archiveFact(f.id)}
                 onMove={(dir) => moveByStep(i, dir)} />
             ))}
@@ -409,7 +414,7 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
           {/* S7：fact-update 提案卡（SPEC §6）——演進走提案不直改卡，這裡逐條接受/拒絕 */}
           {cardProposals.length > 0 && (
             <div className="grid gap-2">
-              <div className="label">待審提案（{cardProposals.length}）</div>
+              <div className="label">{t('cards.pendingProposalsHeader', { n: cardProposals.length })}</div>
               {cardProposals.map((p) => {
                 const oldFact = facts.find((f) => f.id === p.payload.factId);
                 return (
@@ -418,10 +423,10 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
                       <p className="text-xs" style={{ textDecoration: 'line-through', opacity: 0.6 }}>{oldFact.text}</p>
                     )}
                     <p className="text-sm">{p.payload.newText}</p>
-                    {p.payload.evidence?.quote && <p className="hint text-xs">佐證：「{p.payload.evidence.quote}」</p>}
+                    {p.payload.evidence?.quote && <p className="hint text-xs">{t('cards.evidenceQuotePrefix', { quote: p.payload.evidence.quote })}</p>}
                     <div className="flex gap-2">
-                      <button className="btn-primary text-sm py-1" onClick={() => acceptFactUpdate(p.id)}>接受</button>
-                      <button className="icon-btn text-sm" onClick={() => rejectFactUpdate(p.id)}>拒絕</button>
+                      <button className="btn-primary text-sm py-1" onClick={() => acceptFactUpdate(p.id)}>{t('common.accept')}</button>
+                      <button className="icon-btn text-sm" onClick={() => rejectFactUpdate(p.id)}>{t('common.reject')}</button>
                     </div>
                   </div>
                 );
@@ -431,7 +436,7 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
         </div>
       ) : (
         <div className="panel-wash p-12 text-center hint">
-          {projectName}｜左邊選一張卡，或建新卡。<br />每條事實＝一個原子事實點，AI 生成時逐條注入。
+          {t('cards.emptyStateLine1', { name: projectName })}<br />{t('cards.emptyStateLine2')}
         </div>
       )}
     </div>
@@ -439,21 +444,23 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
 }
 
 function EditableTitle({ title, onSave }: { title: string; onSave: (t: string) => void }) {
+  const t = useT();
   const [editing, setEditing] = useState(false);
   return editing ? (
-    <InlineEdit value={title} autoFocus onSave={(t) => { setEditing(false); onSave(t); }} onCancel={() => setEditing(false)} />
+    <InlineEdit value={title} autoFocus onSave={(v) => { setEditing(false); onSave(v); }} onCancel={() => setEditing(false)} />
   ) : (
     <h2 className="text-2xl font-black cursor-text" style={{ fontFamily: 'var(--font-serif)' }}
-      onClick={() => setEditing(true)} title="點擊改名">{title}</h2>
+      onClick={() => setEditing(true)} title={t('cards.renameTooltip')}>{title}</h2>
   );
 }
 
 /* ── 星級（可點擊 1-5 星；再點同一顆＝清除）── */
 function StarPicker({ stars, onSet }: { stars: number; onSet: (n: number) => void }) {
+  const t = useT();
   return (
-    <div className="flex items-center gap-0.5 mt-1.5" title="重要度（點擊設定）">
+    <div className="flex items-center gap-0.5 mt-1.5" title={t('cards.importanceGroupTooltip')}>
       {[1, 2, 3, 4, 5].map((n) => (
-        <button key={n} type="button" className="icon-btn px-0.5" aria-label={`設為 ${n} 星`}
+        <button key={n} type="button" className="icon-btn px-0.5" aria-label={t('cards.starAriaLabel', { n })}
           style={{ color: 'var(--amber, #d9a24a)' }} onClick={() => onSet(n)}>
           {n <= stars ? '★' : '☆'}
         </button>
@@ -463,26 +470,28 @@ function StarPicker({ stars, onSet }: { stars: number; onSet: (n: number) => voi
 }
 
 function AliasEditor({ aliases, onSave }: { aliases: string[]; onSave: (a: string[]) => void }) {
+  const t = useT();
   const [adding, setAdding] = useState(false);
   return (
     <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
       {aliases.map((a) => (
         <span key={a} className="tag-chip">
-          {a} <button className="opacity-60 hover:opacity-100" title="移除別名" onClick={() => onSave(aliases.filter((x) => x !== a))}>×</button>
+          {a} <button className="opacity-60 hover:opacity-100" title={t('cards.removeAliasTooltip')} onClick={() => onSave(aliases.filter((x) => x !== a))}>×</button>
         </span>
       ))}
       {adding ? (
-        <span className="w-36"><InlineEdit value="" placeholder="別名" autoFocus
+        <span className="w-36"><InlineEdit value="" placeholder={t('cards.aliasPlaceholder')} autoFocus
           onSave={(v) => { setAdding(false); if (!aliases.includes(v)) onSave([...aliases, v]); }}
           onCancel={() => setAdding(false)} /></span>
       ) : (
-        <button className="icon-btn" title="加別名（同一人多個名字歸同一張卡）" onClick={() => setAdding(true)}>＋別名</button>
+        <button className="icon-btn" title={t('cards.addAliasTooltip')} onClick={() => setAdding(true)}>{t('cards.addAliasButton')}</button>
       )}
     </div>
   );
 }
 
 function NewFactInput({ onAdd }: { onAdd: (t: string) => Promise<boolean> }) {
+  const t = useT();
   const [v, setV] = useState('');
   async function submit() {
     if (!v.trim()) return;
@@ -491,10 +500,10 @@ function NewFactInput({ onAdd }: { onAdd: (t: string) => Promise<boolean> }) {
   }
   return (
     <div className="flex gap-2 w-full">
-      <input className="input w-full" placeholder="新增事實條（一句一事實，可帶 #tag，Enter 送出）" value={v}
+      <input className="input w-full" placeholder={t('cards.newFactPlaceholder')} value={v}
         onChange={(e) => setV(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !isCompositionEnter(e)) submit(); }} />
-      <button className="btn-primary shrink-0" aria-label="新增事實條" onClick={submit}>＋</button>
+      <button className="btn-primary shrink-0" aria-label={t('cards.newFactAriaLabel')} onClick={submit}>＋</button>
     </div>
   );
 }

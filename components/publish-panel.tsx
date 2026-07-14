@@ -1,5 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { useLang, useT } from '@/lib/i18n';
+import { formatCharCount } from '@/lib/i18n/format';
 
 type Episode = {
   id?: string;
@@ -19,6 +21,8 @@ async function api(path: string, init?: RequestInit) {
 }
 
 export default function PublishPanel({ projectId }: { projectId: string }) {
+  const t = useT();
+  const lang = useLang();
   const [preview, setPreview] = useState<Episode[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [published, setPublished] = useState<Episode[]>([]);
@@ -40,9 +44,9 @@ export default function PublishPanel({ projectId }: { projectId: string }) {
       const eps = j.data.episodes ?? [];
       setPreview(eps);
       setSelected(new Set(eps.map((ep: Episode) => ep.episode_no)));
-      setMsg(eps.length ? `已切出 ${eps.length} 話，確認後可發佈。` : '目前沒有可發佈的正文。');
+      setMsg(eps.length ? t('publish.previewCreatedPrefix', { n: eps.length }) : t('publish.previewEmpty'));
     } catch (e: any) {
-      setMsg('建立預覽失敗：' + e.message);
+      setMsg(t('publish.previewFailedPrefix') + e.message);
     } finally {
       setBusy(false);
     }
@@ -55,10 +59,10 @@ export default function PublishPanel({ projectId }: { projectId: string }) {
     setMsg('');
     try {
       const j = await api(`/api/projects/${projectId}/publish`, { method: 'POST', body: JSON.stringify({ episodes }) });
-      setMsg(`已發佈 ${j.data.episodes.length} 話。公開書頁可以讀了。`);
+      setMsg(t('publish.publishedPrefix', { n: j.data.episodes.length }));
       await loadPublished();
     } catch (e: any) {
-      setMsg('發佈失敗：' + e.message);
+      setMsg(t('publish.publishFailedPrefix') + e.message);
     } finally {
       setBusy(false);
     }
@@ -79,12 +83,12 @@ export default function PublishPanel({ projectId }: { projectId: string }) {
     <section className="panel p-5 grid gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="h-display text-xl">公開發佈</h2>
-          <p className="hint mt-1">發佈會凍結正文快照；之後修改寫作台不會改動已公開話。</p>
+          <h2 className="h-display text-xl">{t('publish.title')}</h2>
+          <p className="hint mt-1">{t('publish.subtitle')}</p>
         </div>
         <div className="flex gap-2">
-          <a className="btn-ghost" href={`/read/${projectId}`} target="_blank" rel="noreferrer">看公開書頁</a>
-          <button className="btn-primary" onClick={makePreview} disabled={busy}>建立發佈預覽</button>
+          <a className="btn-ghost" href={`/read/${projectId}`} target="_blank" rel="noreferrer">{t('publish.viewPublicLink')}</a>
+          <button className="btn-primary" onClick={makePreview} disabled={busy}>{t('publish.previewButton')}</button>
         </div>
       </div>
 
@@ -92,13 +96,13 @@ export default function PublishPanel({ projectId }: { projectId: string }) {
 
       {published.length > 0 && (
         <div className="panel-wash p-4">
-          <div className="label mb-2">已發佈</div>
+          <div className="label mb-2">{t('publish.publishedHeader')}</div>
           <div className="grid gap-1.5">
             {published.map((ep) => (
               <a key={ep.episode_no} href={`/read/${projectId}/${ep.episode_no}`} target="_blank" rel="noreferrer" className="publish-row">
-                <span className="meta-num">第 {ep.episode_no} 話</span>
+                <span className="meta-num">{t('publish.episodeLabel', { n: ep.episode_no })}</span>
                 <b>{ep.title}</b>
-                <span className="hint meta-num">{ep.body_md?.length?.toLocaleString('zh-TW') ?? ep.chars?.toLocaleString('zh-TW')} 字</span>
+                <span className="hint meta-num">{formatCharCount(ep.body_md?.length ?? ep.chars ?? 0, lang)}</span>
               </a>
             ))}
           </div>
@@ -108,9 +112,9 @@ export default function PublishPanel({ projectId }: { projectId: string }) {
       {preview.length > 0 && (
         <div className="grid gap-3">
           <div className="flex items-center justify-between">
-            <div className="label">本次預覽</div>
+            <div className="label">{t('publish.previewHeader')}</div>
             <button className="btn-primary" onClick={publish} disabled={busy || selected.size === 0}>
-              發佈勾選的 {selected.size} 話
+              {t('publish.publishSelectedButton', { n: selected.size })}
             </button>
           </div>
           {preview.map((ep) => (
@@ -119,14 +123,14 @@ export default function PublishPanel({ projectId }: { projectId: string }) {
                 <input type="checkbox" checked={selected.has(ep.episode_no)} onChange={() => toggle(ep.episode_no)} className="mt-2" />
                 <div className="grid gap-2 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="tag-chip meta-num">第 {ep.episode_no} 話</span>
-                    <span className="hint meta-num">{ep.body_md.length.toLocaleString('zh-TW')} 字 · 來源章 {ep.source_chapter_ids.length}</span>
+                    <span className="tag-chip meta-num">{t('publish.episodeLabel', { n: ep.episode_no })}</span>
+                    <span className="hint meta-num">{formatCharCount(ep.body_md.length, lang)}{t('publish.sourceChaptersCount', { n: ep.source_chapter_ids.length })}</span>
                   </div>
                   <input
                     className="input w-full font-bold"
                     value={ep.title}
                     onChange={(e) => patchTitle(ep.episode_no, e.target.value)}
-                    aria-label={`第 ${ep.episode_no} 話標題`}
+                    aria-label={t('publish.episodeTitleAriaLabel', { n: ep.episode_no })}
                   />
                   <p className="publish-excerpt">{ep.body_md.slice(0, 180)}{ep.body_md.length > 180 ? '…' : ''}</p>
                 </div>

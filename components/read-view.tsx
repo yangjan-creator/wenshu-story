@@ -1,5 +1,7 @@
 'use client';
 import { useState } from 'react';
+import { useLang, useT } from '@/lib/i18n';
+import { formatWanChars } from '@/lib/i18n/format';
 
 // 閱讀視圖（純顯示）：左＝話目錄，右＝選中話正文。話由 lib/read-slices 伺服端算好傳入，此處只負責選取/呈現。
 
@@ -12,10 +14,12 @@ function sourceHint(parts: SlicePart[]): string {
 }
 
 export default function ReadView({ slices }: { slices: Slice[] }) {
+  const t = useT();
+  const lang = useLang();
   const [selIdx, setSelIdx] = useState(0);
 
   if (slices.length === 0) {
-    return <p className="hint">還沒有已完成的正文</p>;
+    return <p className="hint">{t('readView.emptyHint')}</p>;
   }
 
   const sel = slices[selIdx];
@@ -26,9 +30,9 @@ export default function ReadView({ slices }: { slices: Slice[] }) {
   return (
     <div className="grid gap-4">
       <div className="panel-wash p-3 flex items-center gap-4 text-sm">
-        <span className="meta-num"><b style={{ color: 'var(--bronze)' }}>{chapterCount}</b> 章已有正文</span>
-        <span className="meta-num">合計 <b style={{ color: 'var(--bronze)' }}>{(totalChars / 10000).toFixed(2)}</b> 萬字</span>
-        <span className="meta-num">切成 <b style={{ color: 'var(--bronze)' }}>{slices.length}</b> 話</span>
+        <span className="meta-num"><b style={{ color: 'var(--bronze)' }}>{chapterCount}</b>{t('readView.chaptersWithTextSuffix')}</span>
+        <span className="meta-num">{t('readView.totalPrefix')}<b style={{ color: 'var(--bronze)' }}>{formatWanChars(totalChars, lang, 2).value}</b> {formatWanChars(totalChars, lang, 2).unit}</span>
+        <span className="meta-num">{t('readView.splitIntoPrefix')}<b style={{ color: 'var(--bronze)' }}>{slices.length}</b>{t('readView.episodesSplitSuffix')}</span>
       </div>
     <div className="grid gap-6 lg:grid-cols-[260px_1fr] items-start">
       <aside className="panel-wash p-3 overflow-y-auto" style={{ maxHeight: '75vh' }}>
@@ -44,9 +48,9 @@ export default function ReadView({ slices }: { slices: Slice[] }) {
                     : { background: 'transparent', color: 'var(--ink)' }
                 }
               >
-                <div className="text-sm font-bold meta-num">第 {s.no} 話 · {s.chars} 字</div>
+                <div className="text-sm font-bold meta-num">{t('readView.sidebarEpisodeLine', { no: s.no, chars: s.chars })}</div>
                 <div className="text-xs" style={{ color: i === selIdx ? 'var(--bg)' : 'var(--muted)', opacity: i === selIdx ? 0.85 : 1 }}>
-                  來源：{sourceHint(s.parts)}
+                  {t('readView.sidebarSourcePrefix')}{sourceHint(s.parts)}
                 </div>
               </button>
             </li>
@@ -55,7 +59,7 @@ export default function ReadView({ slices }: { slices: Slice[] }) {
       </aside>
       <section>
         <h2 className="h-display text-xl mb-4 meta-num">
-          第 {sel.no} 話（約 {sel.chars} 字）· 來源{sourceHint(sel.parts)}
+          {t('readView.episodeHeading', { no: sel.no, chars: sel.chars, source: sourceHint(sel.parts) })}
         </h2>
         <article className="panel p-8 text-[16px] leading-loose" style={{ fontFamily: 'var(--font-serif)' }}>
           {sel.parts.map((p, i) => (
@@ -73,7 +77,7 @@ export default function ReadView({ slices }: { slices: Slice[] }) {
             style={selIdx === 0 ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
             onClick={() => setSelIdx((v) => v - 1)}
           >
-            ← 上一話
+            {t('readView.prevEpisode')}
           </button>
           <button
             className="btn-primary"
@@ -81,7 +85,7 @@ export default function ReadView({ slices }: { slices: Slice[] }) {
             style={selIdx === slices.length - 1 ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
             onClick={() => setSelIdx((v) => v + 1)}
           >
-            下一話 →
+            {t('readView.nextEpisode')}
           </button>
         </div>
       </section>

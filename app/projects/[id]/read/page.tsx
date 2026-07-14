@@ -5,6 +5,7 @@ import { isAuthed } from '@/lib/auth';
 import { getProject } from '@/lib/repos/projects';
 import { listChapterBodies } from '@/lib/repos/chapters';
 import { sliceForReading } from '@/lib/read-slices';
+import { getServerT } from '@/lib/i18n/server';
 import ProjectTabs from '@/components/project-tabs';
 import ReadView from '@/components/read-view';
 import PublishPanel from '@/components/publish-panel';
@@ -19,12 +20,13 @@ export default async function ReadPage({ params }: { params: Promise<{ id: strin
   if (!project) redirect('/projects');
   const chapters = await listChapterBodies(id);
   const slices = sliceForReading(chapters);
+  const { t } = await getServerT();
   return (
     <main className="max-w-6xl mx-auto px-6 py-8">
       <div className="mb-6">
-        <Link href="/projects" className="hint">← 回書庫</Link>
-        <h1 className="h-display text-3xl mt-1">{project.name} · 閱讀</h1>
-        <p className="hint mt-0.5">自動每約 3,000 字切一話——純閱讀顯示，不改動真實章節結構</p>
+        <Link href="/projects" className="hint">{t('common.backToLibrary')}</Link>
+        <h1 className="h-display text-3xl mt-1">{project.name}{t('readPage.titleSuffix')}</h1>
+        <p className="hint mt-0.5">{t('readPage.subtitle')}</p>
         <ProjectTabs projectId={id} active="read" />
       </div>
       <ReadView slices={slices} />

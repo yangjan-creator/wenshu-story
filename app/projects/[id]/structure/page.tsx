@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { isAuthed } from '@/lib/auth';
 import { getProject } from '@/lib/repos/projects';
+import { getServerT } from '@/lib/i18n/server';
+import { formatWanChars } from '@/lib/i18n/format';
 import ProjectTabs from '@/components/project-tabs';
 import StructureWorkbench from '@/components/structure-workbench';
 import ChatDock from '@/components/chat-dock';
@@ -16,14 +18,15 @@ export default async function StructurePage({ params }: { params: Promise<{ id: 
   const project = await getProject(id);
   if (!project) redirect('/projects');
   const lp = project.params?.length_plan;
+  const { t, lang } = await getServerT();
   return (
     <main className="max-w-6xl mx-auto px-6 py-8">
       <div className="mb-6">
-        <Link href="/projects" className="hint">← 回書庫</Link>
-        <h1 className="h-display text-3xl mt-1">{project.name} · 章節</h1>
+        <Link href="/projects" className="hint">{t('common.backToLibrary')}</Link>
+        <h1 className="h-display text-3xl mt-1">{project.name}{t('structurePage.titleSuffix')}</h1>
         {lp && (
           <p className="hint mt-0.5 meta-num">
-            篇幅計畫：{(lp.targetWords / 10000).toFixed(0)} 萬字 ≈ {lp.chaptersNeeded} 章 · {lp.beatsNeeded} 拍
+            {t('structurePage.lengthPlanPrefix')}{formatWanChars(lp.targetWords, lang, 0).text} ≈ {t('common.chaptersCount', { n: lp.chaptersNeeded })} · {t('common.beatsCount', { n: lp.beatsNeeded })}
           </p>
         )}
         <ProjectTabs projectId={id} active="structure" />

@@ -1,6 +1,9 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { isCompositionEnter } from '@/lib/ime';
+import { useLang, useT } from '@/lib/i18n';
+import { formatCharCount } from '@/lib/i18n/format';
+import type { DictKey } from '@/lib/i18n';
 
 // 章節結構工作台（Plan 03）：左=章樹（顯示號動態/插章/拖排/改名/封存）、右=章面板（大綱+拍+狀態）。
 // 樂觀鎖：每次 PATCH 帶 baseVersion；409 → 提示重載（你或 Claude 誰先改誰贏，後到合併）。
@@ -12,11 +15,11 @@ type Chapter = {
 };
 type Volume = { id: string; title: string; kind: string };
 
-const STATUS_META: Record<string, { label: string; color: string }> = {
-  outline: { label: '大綱', color: 'var(--muted)' },
-  draft: { label: '草稿', color: 'var(--c-location)' },
-  revising: { label: '修訂', color: 'var(--bronze)' },
-  final: { label: '定稿', color: 'var(--verd)' },
+const STATUS_KEY: Record<string, { labelKey: DictKey; color: string }> = {
+  outline: { labelKey: 'structure.statusOutline', color: 'var(--muted)' },
+  draft: { labelKey: 'structure.statusDraft', color: 'var(--c-location)' },
+  revising: { labelKey: 'structure.statusRevising', color: 'var(--bronze)' },
+  final: { labelKey: 'structure.statusFinal', color: 'var(--verd)' },
 };
 
 async function api(path: string, init?: RequestInit) {
@@ -28,6 +31,8 @@ async function api(path: string, init?: RequestInit) {
 }
 
 export default function StructureWorkbench({ projectId }: { projectId: string }) {
+  const t = useT();
+  const lang = useLang();
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [sel, setSel] = useState<Chapter | null>(null);
@@ -79,7 +84,7 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
 
   async function restoreChapter(id: string) {
     await api(`/api/chapters/${id}/unarchive`, { method: 'POST' });
-    say('已復原為草稿');
+    say(t('common.restoredToDraftToast'));
     await Promise.all([loadArchived(), load()]);
   }
 
@@ -100,9 +105,9 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
       setSel({ ...j.data, display_no: sel.display_no });
       await load();
     } catch (e: any) {
-      if (e.message === 'CONFLICT') { say('⚠ 這章剛被別的入口改過，已載入最新版'); await selectChapter(sel.id); }
-      else if (e.message === 'FINAL_LOCKED') say('🔒 定稿章已鎖：先把狀態改回「修訂」再編輯');
-      else say('儲存失敗');
+      if (e.message === 'CONFLICT') { say(t('structure.conflictToast')); await selectChapter(sel.id); }
+      else if (e.message === 'FINAL_LOCKED') say(t('structure.finalLockedToast'));
+      else say(t('structure.saveFailedToast'));
     }
   }
 
@@ -115,7 +120,7 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
     const j = await api(`/api/chapters/${id}/insert-after`, { method: 'POST', body: JSON.stringify({}) });
     await load();
     await selectChapter(j.data.id);
-    say('已插章：後面章的顯示號自動 +1，所有引用不動');
+    say(t('structure.insertedToast'));
   }
   async function archive(id: string) {
     await api(`/api/chapters/${id}`, { method: 'DELETE' });
@@ -154,19 +159,19 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
             <div className="grid gap-1 max-h-[68vh] overflow-y-auto pr-1">
               {archivedChapters.map((c) => (
                 <div key={c.id} className="panel card-item p-2.5 flex items-center gap-2 opacity-60">
-                  <span className="flex-1 min-w-0 truncate">{c.title || <span className="hint">（未命名）</span>}</span>
-                  <button className="icon-btn shrink-0" title="復原為草稿" onClick={() => restoreChapter(c.id)}>復原</button>
+                  <span className="flex-1 min-w-0 truncate">{c.title || <span className="hint">{t('structure.unnamedChapter')}</span>}</span>
+                  <button className="icon-btn shrink-0" title={t('common.restoreToDraftTooltip')} onClick={() => restoreChapter(c.id)}>{t('common.restoreButton')}</button>
                 </div>
               ))}
-              {archivedChapters.length === 0 && <p className="hint p-3">封存區是空的。</p>}
+              {archivedChapters.length === 0 && <p className="hint p-3">{t('common.archiveEmpty')}</p>}
             </div>
-            <button className="icon-btn text-left" onClick={() => setArchiveMode(false)}>← 回章節</button>
+            <button className="icon-btn text-left" onClick={() => setArchiveMode(false)}>{t('structure.backToChapters')}</button>
           </>
         ) : (
           <>
             <div className="grid gap-1 max-h-[68vh] overflow-y-auto pr-1">
               {chapters.map((c) => {
-                const st = STATUS_META[c.status] ?? STATUS_META.outline;
+                const st = STATUS_KEY[c.status] ?? STATUS_KEY.outline;
                 return (
                   <div key={c.id}
                     className={`panel card-item p-2.5 flex items-center gap-2 cursor-pointer ${dragId === c.id ? 'opacity-40' : ''}`}
@@ -177,27 +182,27 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
                     onDrop={() => dropOn(c.id)}
                     onClick={() => selectChapter(c.id)}>
                     <span className="meta-num hint w-9 shrink-0 text-right">{c.display_no}</span>
-                    <span className="type-dot shrink-0" style={{ ['--tc' as any]: st.color }} title={st.label} />
+                    <span className="type-dot shrink-0" style={{ ['--tc' as any]: st.color }} title={t(st.labelKey)} />
                     {pendingByChapter[c.id] > 0 && (
-                      <span className="tag-chip shrink-0" title={`有 ${pendingByChapter[c.id]} 張提案待審——點進寫作頁處理`}
+                      <span className="tag-chip shrink-0" title={t('structure.pendingTooltip', { n: pendingByChapter[c.id] })}
                         style={{ color: 'var(--amber, #d9a24a)', borderColor: 'var(--amber, #d9a24a)', fontWeight: 700 }}>
                         ✍ {pendingByChapter[c.id]}
                       </span>
                     )}
-                    <span className="flex-1 min-w-0 truncate">{c.title || <span className="hint">（未命名）</span>}</span>
-                    {!!c.body_chars && <span className="hint meta-num shrink-0">{c.body_chars.toLocaleString('zh-TW')} 字</span>}
-                    <button className="icon-btn shrink-0" title="在此章之後插一章"
-                      onClick={(e) => { e.stopPropagation(); insertAfter(c.id); }}>＋插</button>
-                    <button className="icon-btn shrink-0" title="封存（可復原）"
+                    <span className="flex-1 min-w-0 truncate">{c.title || <span className="hint">{t('structure.unnamedChapter')}</span>}</span>
+                    {!!c.body_chars && <span className="hint meta-num shrink-0">{formatCharCount(c.body_chars, lang)}</span>}
+                    <button className="icon-btn shrink-0" title={t('structure.insertAfterTooltip')}
+                      onClick={(e) => { e.stopPropagation(); insertAfter(c.id); }}>{t('structure.insertAfterButton')}</button>
+                    <button className="icon-btn shrink-0" title={t('common.archiveTooltip')}
                       onClick={(e) => { e.stopPropagation(); archive(c.id); }}>🗄</button>
                   </div>
                 );
               })}
-              {chapters.length === 0 && <p className="hint p-3">還沒有章——按「＋ 新章」開始排骨架。</p>}
+              {chapters.length === 0 && <p className="hint p-3">{t('structure.emptyChaptersHint')}</p>}
             </div>
-            <button className="btn-primary" onClick={addChapter}>＋ 新章（加在最後）</button>
-            <p className="hint text-xs">顯示章號＝排序位置自動算；插章/拖排後全書自動位移，伏筆與隱線引用永不跑位。</p>
-            <button className="icon-btn text-left" onClick={() => setArchiveMode(true)}>🗄 封存區</button>
+            <button className="btn-primary" onClick={addChapter}>{t('structure.newChapterButton')}</button>
+            <p className="hint text-xs">{t('structure.chapterNumberingHint')}</p>
+            <button className="icon-btn text-left" onClick={() => setArchiveMode(true)}>{t('common.archiveSectionButton')}</button>
           </>
         )}
       </div>
@@ -208,31 +213,31 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="hint mb-1">
-                第 {sel.display_no} 章 · v{sel.version}
-                {!!sel.body_md?.length && ` · 本章 ${sel.body_md.length.toLocaleString('zh-TW')} 字`} ·{' '}
-                <a href={`/chapters/${sel.id}`} style={{ color: 'var(--verd)', fontWeight: 700 }}>✒ 開寫作頁 →</a>
+                {t('chapterPage.chapterHeading', { n: sel.display_no })} · v{sel.version}
+                {!!sel.body_md?.length && ` · ${t('writer.chapterCharsPrefix')}${formatCharCount(sel.body_md.length, lang)}`} ·{' '}
+                <a href={`/chapters/${sel.id}`} style={{ color: 'var(--verd)', fontWeight: 700 }}>{t('structure.openWriterLink')}</a>
                 {pendingByChapter[sel.id] > 0 && (
                   <a href={`/chapters/${sel.id}`} className="tag-chip ml-2"
                     style={{ color: 'var(--amber, #d9a24a)', borderColor: 'var(--amber, #d9a24a)', fontWeight: 700 }}>
-                    ✍ 有 {pendingByChapter[sel.id]} 張提案待審 →
+                    {t('structure.pendingReviewLink', { n: pendingByChapter[sel.id] })}
                   </a>
                 )}
               </div>
               <input className="input w-full text-xl font-black" style={{ fontFamily: 'var(--font-serif)' }}
-                value={sel.title} placeholder="章名"
+                value={sel.title} placeholder={t('structure.chapterTitlePlaceholder')}
                 onChange={(e) => setSel({ ...sel, title: e.target.value })}
                 onBlur={(e) => patchSel({ title: e.target.value })} />
             </div>
             <select className="input w-28 shrink-0" value={sel.status}
               onChange={(e) => patchSel({ status: e.target.value })}>
-              {Object.entries(STATUS_META).map(([k, v]) => (<option key={k} value={k}>{v.label}</option>))}
+              {Object.entries(STATUS_KEY).map(([k, v]) => (<option key={k} value={k}>{t(v.labelKey)}</option>))}
             </select>
           </div>
 
           {insertProposals.filter((p) => p.target_id === sel.id).map((p) => (
             <div key={p.id} className="panel p-4 grid gap-2" style={{ borderLeft: '3px solid var(--amber, #d9a24a)' }}>
               <div className="label" style={{ color: 'var(--amber, #d9a24a)' }}>
-                ✍ 插章提案：在本章{p.payload.afterChapterId === sel.id ? '之後' : '附近'}插入新章（接受才會建章）
+                {t('structure.insertProposalHeader', { where: p.payload.afterChapterId === sel.id ? t('structure.insertProposalWhereAfter') : t('structure.insertProposalWhereNear') })}
               </div>
               <b style={{ fontFamily: 'var(--font-serif)' }}>〈{p.payload.title}〉</b>
               <p className="text-sm hint whitespace-pre-wrap">{p.payload.outline_md}</p>
@@ -241,12 +246,12 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
               </ul>
               <div className="flex gap-2">
                 <button className="btn-primary text-sm py-1.5" onClick={async () => {
-                  try { await api(`/api/proposals/${p.id}/accept`, { method: 'POST' }); say('✓ 新章已插入'); await load(); }
-                  catch (e: any) { say('插入失敗：' + e.message); }
-                }}>接受（插入新章）</button>
+                  try { await api(`/api/proposals/${p.id}/accept`, { method: 'POST' }); say(t('structure.insertedProposalToast')); await load(); }
+                  catch (e: any) { say(t('structure.insertFailedPrefix') + e.message); }
+                }}>{t('structure.acceptInsertButton')}</button>
                 <button className="icon-btn text-sm" onClick={async () => {
-                  await api(`/api/proposals/${p.id}/reject`, { method: 'POST' }); say('已退回'); await load();
-                }}>拒絕</button>
+                  await api(`/api/proposals/${p.id}/reject`, { method: 'POST' }); say(t('structure.rejectedToast')); await load();
+                }}>{t('common.reject')}</button>
               </div>
             </div>
           ))}
@@ -254,22 +259,22 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
           {restructureProposals.filter((p) => p.target_id === sel.id).map((p) => (
             <div key={p.id} className="panel p-4 grid gap-2" style={{ borderLeft: '3px solid var(--amber, #d9a24a)' }}>
               <div className="label" style={{ color: 'var(--amber, #d9a24a)' }}>
-                ✍ 結構重整提案：{p.payload.reason}
+                {t('structure.restructureProposalHeader', { reason: p.payload.reason })}
               </div>
               <b style={{ fontFamily: 'var(--font-serif)' }}>〈{p.payload.title}〉</b>
               <p className="text-sm hint whitespace-pre-wrap">{p.payload.outline_md}</p>
-              <p className="hint text-xs">舊拍 {sel.beats.length} 條 → 新拍 {(p.payload.beats ?? []).length} 條</p>
+              <p className="hint text-xs">{t('structure.oldBeatsToNewBeats', { oldN: sel.beats.length, newN: (p.payload.beats ?? []).length })}</p>
               <ul className="text-sm grid gap-1 pl-4 list-disc">
                 {(p.payload.beats ?? []).map((b: any) => <li key={b.no}>{b.summary}</li>)}
               </ul>
               <div className="flex gap-2">
                 <button className="btn-primary text-sm py-1.5" onClick={async () => {
-                  try { await api(`/api/proposals/${p.id}/accept`, { method: 'POST' }); say('✓ 結構已調整'); await load(); }
-                  catch (e: any) { say('套用失敗：' + e.message); }
-                }}>接受（套用新結構）</button>
+                  try { await api(`/api/proposals/${p.id}/accept`, { method: 'POST' }); say(t('structure.restructuredToast')); await load(); }
+                  catch (e: any) { say(t('structure.applyFailedPrefix') + e.message); }
+                }}>{t('structure.acceptRestructureButton')}</button>
                 <button className="icon-btn text-sm" onClick={async () => {
-                  await api(`/api/proposals/${p.id}/reject`, { method: 'POST' }); say('已退回'); await load();
-                }}>拒絕</button>
+                  await api(`/api/proposals/${p.id}/reject`, { method: 'POST' }); say(t('structure.rejectedToast')); await load();
+                }}>{t('common.reject')}</button>
               </div>
             </div>
           ))}
@@ -277,49 +282,49 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
           {cardCreateProposals.filter((p) => p.target_id === sel.id).map((p) => (
             <div key={p.id} className="panel p-4 grid gap-2" style={{ borderLeft: '3px solid var(--amber, #d9a24a)' }}>
               <div className="label" style={{ color: 'var(--amber, #d9a24a)' }}>
-                ✍ 新人物卡提案：本章正文出現的新角色（接受才會建卡）
+                {t('structure.cardCreateProposalHeader')}
               </div>
               <b style={{ fontFamily: 'var(--font-serif)' }}>
                 {p.payload.name}
-                {p.payload.aliases?.length > 0 && <span className="hint"> · 別名：{p.payload.aliases.join('、')}</span>}
+                {p.payload.aliases?.length > 0 && <span className="hint">{t('common.aliasesPrefix')}{p.payload.aliases.join('、')}</span>}
               </b>
               <ul className="text-sm grid gap-1 pl-4 list-disc">
                 {(p.payload.facts ?? []).map((f: any, i: number) => <li key={i}>{f.text}</li>)}
               </ul>
-              {(p.payload.facts ?? []).length === 0 && <p className="hint text-xs">（正文只帶出名字，暫無可佐證的事實）</p>}
+              {(p.payload.facts ?? []).length === 0 && <p className="hint text-xs">{t('structure.noFactsHint')}</p>}
               <div className="flex gap-2">
                 <button className="btn-primary text-sm py-1.5" onClick={async () => {
-                  try { await api(`/api/proposals/${p.id}/accept`, { method: 'POST' }); say('✓ 人物卡已建立'); await load(); }
-                  catch (e: any) { say('建卡失敗：' + e.message); }
-                }}>接受（建立人物卡）</button>
+                  try { await api(`/api/proposals/${p.id}/accept`, { method: 'POST' }); say(t('structure.cardCreatedToast')); await load(); }
+                  catch (e: any) { say(t('structure.createFailedPrefix') + e.message); }
+                }}>{t('structure.acceptCardButton')}</button>
                 <button className="icon-btn text-sm" onClick={async () => {
-                  await api(`/api/proposals/${p.id}/reject`, { method: 'POST' }); say('已退回'); await load();
-                }}>拒絕</button>
+                  await api(`/api/proposals/${p.id}/reject`, { method: 'POST' }); say(t('structure.rejectedToast')); await load();
+                }}>{t('common.reject')}</button>
               </div>
             </div>
           ))}
 
           <label className="grid gap-1.5">
-            <span className="label">本章大綱</span>
+            <span className="label">{t('structure.outlineLabel')}</span>
             <textarea className="input w-full" rows={4} value={sel.outline_md}
-              placeholder="這一章要發生什麼（AI 排綱之後也會寫進這裡）"
+              placeholder={t('structure.outlinePlaceholder')}
               onChange={(e) => setSel({ ...sel, outline_md: e.target.value })}
               onBlur={(e) => patchSel({ outlineMd: e.target.value })} />
           </label>
 
           <div className="grid gap-1">
             <div className="flex items-center justify-between">
-              <span className="label">拍（beats · 每拍一場戲 ≈2,000 字）</span>
-              <button className="icon-btn text-sm" title="以本章大綱為準，AI 重出整套拍（出提案，接受才換）"
+              <span className="label">{t('structure.beatsLabel')}</span>
+              <button className="icon-btn text-sm" title={t('structure.regenBeatsTooltip')}
                 onClick={async () => {
-                  say('⟳ AI 依大綱重生拍中…');
+                  say(t('structure.regenBeatsProgressToast'));
                   try {
                     const j = await api(`/api/chapters/${sel.id}/regen-beats`, { method: 'POST' });
-                    say(j.data.proposals?.length ? '✓ 重生拍提案已出——下方審核卡收/退' : 'AI 認為現有拍已符合大綱，未出提案');
+                    say(j.data.proposals?.length ? t('structure.regenBeatsDoneToast') : t('structure.regenBeatsNoneToast'));
                     await load();
                     await selectChapter(sel.id);
-                  } catch (e: any) { say('重生失敗：' + e.message); }
-                }}>⟳ 重生各拍（依大綱）</button>
+                  } catch (e: any) { say(t('structure.regenBeatsFailedPrefix') + e.message); }
+                }}>{t('structure.regenBeatsButton')}</button>
             </div>
             {sel.beats.map((b, i) => (
               <div key={i} className={`fact-row ${dragBeat === i ? 'opacity-40' : ''}`} draggable
@@ -335,12 +340,12 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
                   patchSel({ beats: renum }); // 存檔＝拍表變動，大綱確認會自動退回（要重新確認）
                 }}
                 onDragEnd={() => setDragBeat(null)}
-                title="拖曳可調整拍的順序">
+                title={t('structure.dragBeatTooltip')}>
                 <span className="hint meta-num w-10 shrink-0 pt-0.5" style={{ cursor: 'grab' }}>⠿ {sel.display_no}-{b.no}</span>
                 <input className="input w-full flex-1" value={b.summary}
                   onChange={(e) => setSel({ ...sel, beats: sel.beats.map((x, j) => j === i ? { ...x, summary: e.target.value } : x) })}
                   onBlur={(e) => setBeat(i, { summary: e.target.value })} />
-                <button className="icon-btn shrink-0" title="刪拍" onClick={() => removeBeat(i)}>✕</button>
+                <button className="icon-btn shrink-0" title={t('structure.deleteBeatTooltip')} onClick={() => removeBeat(i)}>✕</button>
               </div>
             ))}
             <NewBeatInput onAdd={addBeat} />
@@ -348,7 +353,7 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
         </div>
       ) : (
         <div className="panel-wash p-12 text-center hint">
-          左邊選一章，或建新章。<br />之後 AI 排綱、逐拍生成正文都在這骨架上長肉。
+          {t('structure.emptyStateHint1')}<br />{t('structure.emptyStateHint2')}
         </div>
       )}
     </div>
@@ -356,6 +361,7 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
 }
 
 function NewBeatInput({ onAdd }: { onAdd: (t: string) => void }) {
+  const t = useT();
   const [v, setV] = useState('');
   function submit() {
     if (!v.trim()) return;
@@ -365,10 +371,10 @@ function NewBeatInput({ onAdd }: { onAdd: (t: string) => void }) {
   return (
     <div className="fact-row">
       <span className="hint pt-2">＋</span>
-      <input className="input w-full" placeholder="新增一拍（一句劇情，Enter 送出）" value={v}
+      <input className="input w-full" placeholder={t('structure.newBeatPlaceholder')} value={v}
         onChange={(e) => setV(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !isCompositionEnter(e)) submit(); }} />
-      <button className="btn-primary shrink-0" aria-label="新增一拍" onClick={submit}>＋</button>
+      <button className="btn-primary shrink-0" aria-label={t('structure.newBeatAriaLabel')} onClick={submit}>＋</button>
     </div>
   );
 }
