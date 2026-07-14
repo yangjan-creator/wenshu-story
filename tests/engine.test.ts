@@ -48,7 +48,7 @@ describe('組裝器（§7 六層）', () => {
     const ch = (await getChapter(chId))!;
     const asm = await assembleDraftBeat({ chapter: ch, beat: ch.beats[0], embedder: fakeEmbed });
     expect(asm.system).toContain('唯一視角＝澈');           // 鐵律層進 system
-    expect(asm.system).toContain('1,100 字');               // 輸出規格
+    expect(asm.system).toContain('2,000 字');               // 輸出規格
     expect(asm.user).toContain('【本拍 1-1】');             // 本拍任務
     expect(asm.user).toContain('下一拍預告（勿寫入）');      // 防越界
     expect(asm.user).toContain('失憶少女');                 // 綁卡事實條

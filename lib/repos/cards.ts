@@ -61,7 +61,8 @@ export async function getCardWithFacts(id: string): Promise<(Card & { facts: Fac
 export async function updateCard(
   id: string,
   patch: Partial<{ title: string; aliases: string[]; tags: string[]; type: CardType;
-    status: 'draft' | 'canon'; parentCardId: string | null; notesMd: string; revealAtChapterId: string | null }>,
+    status: 'draft' | 'canon'; parentCardId: string | null; notesMd: string; revealAtChapterId: string | null;
+    fields: Record<string, unknown> }>, // fields：星級等附加屬性（2026-07-14 老爹拍星級）
   author = 'user',
 ): Promise<Card | null> {
   const cur = await getCardWithFacts(id);
@@ -78,11 +79,13 @@ export async function updateCard(
        parent_card_id = case when $7 then $8::uuid else parent_card_id end,
        notes_md = coalesce($9, notes_md),
        reveal_at_chapter_id = case when $10 then $11::uuid else reveal_at_chapter_id end,
+       fields = coalesce($12::jsonb, fields),
        version = version + 1
      where id=$1 returning *`,
     [id, patch.title ?? null, patch.aliases ?? null, patch.tags ?? null, patch.type ?? null,
      patch.status ?? null, patch.parentCardId !== undefined, patch.parentCardId ?? null,
-     patch.notesMd ?? null, patch.revealAtChapterId !== undefined, patch.revealAtChapterId ?? null],
+     patch.notesMd ?? null, patch.revealAtChapterId !== undefined, patch.revealAtChapterId ?? null,
+     patch.fields ? JSON.stringify(patch.fields) : null],
   );
   return r.rows[0];
 }

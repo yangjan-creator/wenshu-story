@@ -17,6 +17,7 @@ const GenSchema = z
     beatNo: z.number().int().positive().optional(),
     span: z.string().min(4).optional(),
     instruction: z.string().optional(),
+    replaceBeat: z.boolean().optional(), // draft-beat「取代重寫」——找本拍舊文字發 text-revision 而非接續
   })
   .strict();
 
@@ -29,12 +30,14 @@ function sseEvent(obj: any): Uint8Array {
 /** 串流回應骨架（Plan 09 A）：run() 內做生成＋落 proposal/gen_calls，onDelta 逐字回吐給 client；
  * 成功吐 {proposal,report,done:true}，任何失敗（含驗證性錯誤）吐 {error} 後照樣 close——
  * 不留 client 掛著等一個永遠不會來的事件。 */
-function streamResponse(run: (onDelta: (chunk: string) => void) => Promise<{ proposal: Proposal; report: AssembleReport }>): Response {
+function streamResponse(
+  run: (onDelta: (chunk: string) => void) => Promise<{ proposal: Proposal; report: AssembleReport; fallback?: unknown }>,
+): Response {
   const body = new ReadableStream({
     async start(controller) {
       try {
-        const { proposal, report } = await run((chunk) => controller.enqueue(sseEvent({ delta: chunk })));
-        controller.enqueue(sseEvent({ proposal, report, done: true }));
+        const { proposal, report, fallback } = await run((chunk) => controller.enqueue(sseEvent({ delta: chunk })));
+        controller.enqueue(sseEvent({ proposal, report, fallback, done: true }));
       } catch (e: any) {
         controller.enqueue(sseEvent({ error: String(e?.message ?? e).slice(0, 300) }));
       } finally {
@@ -94,17 +97,18 @@ export async function POST(req: Request, ctx: Ctx) {
         return streamResponse(async (onDelta) => {
           const r = await draftBeat({
             chapter: ch, beatNo: parsed.data.beatNo, instruction: parsed.data.instruction,
+            replaceBeat: parsed.data.replaceBeat,
             gen: (x) => geminiGenerateStream({ ...x, onDelta }),
           });
           if (!r.ok) throw new Error('找不到這一拍，先在章節頁加拍'); // 上面已檢查過，理論不可達，防禦寫法
-          return { proposal: r.proposal, report: r.report };
+          return { proposal: r.proposal, report: r.report, fallback: r.fallback };
         });
       }
 
       // 共用邏輯抽到 lib/modes/draft-beat.ts（Plan 06 對話路由也用這條，行為不變）
-      const r = await draftBeat({ chapter: ch, beatNo: parsed.data.beatNo, instruction: parsed.data.instruction });
+      const r = await draftBeat({ chapter: ch, beatNo: parsed.data.beatNo, instruction: parsed.data.instruction, replaceBeat: parsed.data.replaceBeat });
       if (!r.ok) return Response.json({ error: { code: 'NO_BEAT', message: '找不到這一拍，先在章節頁加拍' } }, { status: 400 });
-      return Response.json({ data: { proposal: r.proposal, report: r.report } }, { status: 201 });
+      return Response.json({ data: { proposal: r.proposal, report: r.report, fallback: r.fallback } }, { status: 201 });
     }
 
     if (!parsed.data.span || !parsed.data.instruction)

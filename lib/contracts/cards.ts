@@ -16,6 +16,7 @@ export const PatchCardSchema = z
   .object({
     title: z.string().min(1).optional(),
     aliases: z.array(z.string().min(1)).optional(),
+    fields: z.record(z.string(), z.unknown()).optional(), // 星級等附加屬性
     tags: z.array(z.string().min(1)).optional(),
     type: z.enum(CARD_TYPES).optional(),
     status: z.enum(['draft', 'canon']).optional(),

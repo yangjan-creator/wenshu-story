@@ -1,5 +1,5 @@
 // MJ 匯入器（I-1 提前版）：mj-story MASTER.md → 正式站（90章/900拍/三卷/核心卡+隱線閘）→ reindex。
-// 用法：node scripts/import_mj.mjs https://<你的部署網址>
+// 用法：node scripts/import_mj.mjs https://story-production-8ed1.up.railway.app
 import fs from 'node:fs';
 
 const BASE = process.argv[2] || 'http://localhost:3100';

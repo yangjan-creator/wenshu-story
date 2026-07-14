@@ -2,6 +2,9 @@ import { guard } from '@/lib/auth';
 import { uuidOr400, notFound } from '@/lib/api-utils';
 import { acceptProposal, getProposal, recordCheckOverride } from '@/lib/repos/proposals';
 import { hasHardViolation } from '@/lib/consistency-check';
+import { getChapter } from '@/lib/repos/chapters';
+import { fireExtractCards } from '@/lib/extract-cards';
+import { fireBeatRecap } from '@/lib/beat-recap';
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -25,6 +28,23 @@ export async function POST(req: Request, ctx: Ctx) {
   }
   if (violating && force) await recordCheckOverride(id);
   const r = await acceptProposal(id);
+  // 入文自動萃取（2026-07-14）：正文真的落地後才萃取。只等一次快速查章（取最新正文），
+  // 真正的萃取（LLM 呼叫）用 fireExtractCards 起了就走，accept 回應不等它跑完。
+  if (r.ok && (p.kind === 'text-append' || p.kind === 'text-revision')) {
+    const newText = p.kind === 'text-append' ? p.payload.text : p.payload.replacement;
+    try {
+      const ch = await getChapter(p.target_id);
+      if (ch) {
+        fireExtractCards({ chapter: ch, newText });
+        // 拍後摘要（2026-07-14）：只有 text-append 且帶 beat_no 才知道是「哪一拍」寫完了。
+        if (p.kind === 'text-append' && p.payload?.beat_no != null) {
+          fireBeatRecap({ chapter: ch, beatNo: p.payload.beat_no, newText });
+        }
+      }
+    } catch (e: any) {
+      console.error('[extract-cards/beat-recap] 取章失敗（不擋 accept）：', String(e?.message ?? e));
+    }
+  }
   return r.ok
     ? Response.json({ data: { applied: true } })
     : Response.json({ error: { code: 'APPLY_FAILED', message: r.reason } }, { status: 409 });

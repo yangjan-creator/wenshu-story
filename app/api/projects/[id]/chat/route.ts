@@ -6,6 +6,8 @@ import { getChapter } from '@/lib/repos/chapters';
 import { routeIntent } from '@/lib/router';
 import { draftBeat } from '@/lib/modes/draft-beat';
 import { generateSplitProposal } from '@/lib/modes/split-chapter';
+import { generateInsertChapterProposal } from '@/lib/modes/insert-chapter';
+import { generateRestructureProposal } from '@/lib/modes/restructure-chapters';
 import { answerQuestion } from '@/lib/modes/ask';
 import { assembleReviseSpan } from '@/lib/assembler';
 import { geminiGenerate } from '@/lib/gemini';
@@ -81,6 +83,28 @@ export async function POST(req: Request, ctx: Ctx) {
         const proposal = await generateSplitProposal({ chapterId: chapter.id, instruction: action.params.instruction ?? text });
         proposals.push(proposal);
         replyParts.push('出了一個拆章提案，請在下方核可。');
+      } else if (action.mode === 'insert-chapter') {
+        const r = await generateInsertChapterProposal({
+          projectId: id,
+          position: action.params.position,
+          afterTitle: action.params.afterTitle,
+          hint: action.params.hint ?? text,
+        });
+        if (!r.ok) { replyParts.push(r.message); continue; }
+        proposals.push(r.proposal);
+        replyParts.push('出了一個插入新章的提案，請在下方核可。');
+      } else if (action.mode === 'restructure-chapters') {
+        const fromNo: number | undefined = action.params.fromNo;
+        const toNo: number | undefined = action.params.toNo;
+        if (fromNo === undefined || toNo === undefined) { replyParts.push('抓不到要整理第幾章到第幾章，能講清楚範圍嗎？'); continue; }
+        const r = await generateRestructureProposal({ projectId: id, fromNo, toNo, instruction: action.params.instruction ?? text });
+        if (!r.ok) { replyParts.push(r.message); continue; }
+        proposals.push(...r.proposals);
+        replyParts.push(
+          r.proposals.length > 0
+            ? `重新看過第 ${fromNo} 章到第 ${toNo} 章，出了 ${r.proposals.length} 張結構調整提案，請在下方核可。\n${r.notes}`
+            : `重新看過第 ${fromNo} 章到第 ${toNo} 章，沒發現需要調整結構的地方。\n${r.notes}`,
+        );
       } else if (action.mode === 'ask') {
         const r = await answerQuestion({ projectId: id, question: action.params.question ?? text });
         replyParts.push(r.answer);

@@ -8,7 +8,7 @@ import { isCompositionEnter } from '@/lib/ime';
 type Beat = { no: number; summary: string; scene?: string; tags?: string[] };
 type Chapter = {
   id: string; volume_id: string | null; title: string; outline_md: string;
-  beats: Beat[]; body_md: string; status: string; version: number; display_no: number;
+  beats: Beat[]; body_md: string; status: string; version: number; display_no: number; body_chars?: number;
 };
 type Volume = { id: string; title: string; kind: string };
 
@@ -32,11 +32,19 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [sel, setSel] = useState<Chapter | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
+  // 2026-07-13 老爹「大綱（拍）不能拖曳調整順序」：拍列表加拖排，放開重編號＋存檔
+  const [dragBeat, setDragBeat] = useState<number | null>(null);
   const [toast, setToast] = useState('');
   const [archiveMode, setArchiveMode] = useState(false);
   const [archivedChapters, setArchivedChapters] = useState<Chapter[]>([]);
   // 2026-07-13 老爹「要編修的章前面該有符號/顏色」：撈全書 pending 文字提案 → 章列表掛琥珀徽章
   const [pendingByChapter, setPendingByChapter] = useState<Record<string, number>>({});
+  // 2026-07-13 老爹截圖抓漏：chapter-insert 提案原本全站無處可審（只在 dock 當場看得到）——章節頁補審核卡
+  const [insertProposals, setInsertProposals] = useState<any[]>([]);
+  // chapter-restructure（跨章結構重整）：同一批可能一次出多章提案，一樣要在章節頁能審，不能只在 dock 當場看
+  const [restructureProposals, setRestructureProposals] = useState<any[]>([]);
+  // card-create（入文自動萃取新角色 2026-07-14）：接受正文提案後系統背景自動出，掛在來源章底下審
+  const [cardCreateProposals, setCardCreateProposals] = useState<any[]>([]);
 
   const load = useCallback(async () => {
     const [c, v, pp] = await Promise.all([
@@ -46,12 +54,16 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
     ]);
     setChapters(c.data);
     setVolumes(v.data);
+    const badgeKinds = ['text-append', 'text-revision', 'chapter-insert', 'chapter-restructure', 'card-create'];
     const byCh: Record<string, number> = {};
     for (const p of pp.data ?? []) {
-      if (p.kind !== 'text-append' && p.kind !== 'text-revision') continue;
+      if (!badgeKinds.includes(p.kind)) continue;
       byCh[p.target_id] = (byCh[p.target_id] ?? 0) + 1;
     }
     setPendingByChapter(byCh);
+    setInsertProposals((pp.data ?? []).filter((p: any) => p.kind === 'chapter-insert'));
+    setRestructureProposals((pp.data ?? []).filter((p: any) => p.kind === 'chapter-restructure'));
+    setCardCreateProposals((pp.data ?? []).filter((p: any) => p.kind === 'card-create'));
     return c.data as Chapter[];
   }, [projectId]);
 
@@ -173,6 +185,7 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
                       </span>
                     )}
                     <span className="flex-1 min-w-0 truncate">{c.title || <span className="hint">（未命名）</span>}</span>
+                    {!!c.body_chars && <span className="hint meta-num shrink-0">{c.body_chars.toLocaleString('zh-TW')} 字</span>}
                     <button className="icon-btn shrink-0" title="在此章之後插一章"
                       onClick={(e) => { e.stopPropagation(); insertAfter(c.id); }}>＋插</button>
                     <button className="icon-btn shrink-0" title="封存（可復原）"
@@ -195,7 +208,8 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="hint mb-1">
-                第 {sel.display_no} 章 · v{sel.version} ·{' '}
+                第 {sel.display_no} 章 · v{sel.version}
+                {!!sel.body_md?.length && ` · 本章 ${sel.body_md.length.toLocaleString('zh-TW')} 字`} ·{' '}
                 <a href={`/chapters/${sel.id}`} style={{ color: 'var(--verd)', fontWeight: 700 }}>✒ 開寫作頁 →</a>
                 {pendingByChapter[sel.id] > 0 && (
                   <a href={`/chapters/${sel.id}`} className="tag-chip ml-2"
@@ -215,6 +229,76 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
             </select>
           </div>
 
+          {insertProposals.filter((p) => p.target_id === sel.id).map((p) => (
+            <div key={p.id} className="panel p-4 grid gap-2" style={{ borderLeft: '3px solid var(--amber, #d9a24a)' }}>
+              <div className="label" style={{ color: 'var(--amber, #d9a24a)' }}>
+                ✍ 插章提案：在本章{p.payload.afterChapterId === sel.id ? '之後' : '附近'}插入新章（接受才會建章）
+              </div>
+              <b style={{ fontFamily: 'var(--font-serif)' }}>〈{p.payload.title}〉</b>
+              <p className="text-sm hint whitespace-pre-wrap">{p.payload.outline_md}</p>
+              <ul className="text-sm grid gap-1 pl-4 list-disc">
+                {(p.payload.beats ?? []).map((b: any) => <li key={b.no}>{b.summary}</li>)}
+              </ul>
+              <div className="flex gap-2">
+                <button className="btn-primary text-sm py-1.5" onClick={async () => {
+                  try { await api(`/api/proposals/${p.id}/accept`, { method: 'POST' }); say('✓ 新章已插入'); await load(); }
+                  catch (e: any) { say('插入失敗：' + e.message); }
+                }}>接受（插入新章）</button>
+                <button className="icon-btn text-sm" onClick={async () => {
+                  await api(`/api/proposals/${p.id}/reject`, { method: 'POST' }); say('已退回'); await load();
+                }}>拒絕</button>
+              </div>
+            </div>
+          ))}
+
+          {restructureProposals.filter((p) => p.target_id === sel.id).map((p) => (
+            <div key={p.id} className="panel p-4 grid gap-2" style={{ borderLeft: '3px solid var(--amber, #d9a24a)' }}>
+              <div className="label" style={{ color: 'var(--amber, #d9a24a)' }}>
+                ✍ 結構重整提案：{p.payload.reason}
+              </div>
+              <b style={{ fontFamily: 'var(--font-serif)' }}>〈{p.payload.title}〉</b>
+              <p className="text-sm hint whitespace-pre-wrap">{p.payload.outline_md}</p>
+              <p className="hint text-xs">舊拍 {sel.beats.length} 條 → 新拍 {(p.payload.beats ?? []).length} 條</p>
+              <ul className="text-sm grid gap-1 pl-4 list-disc">
+                {(p.payload.beats ?? []).map((b: any) => <li key={b.no}>{b.summary}</li>)}
+              </ul>
+              <div className="flex gap-2">
+                <button className="btn-primary text-sm py-1.5" onClick={async () => {
+                  try { await api(`/api/proposals/${p.id}/accept`, { method: 'POST' }); say('✓ 結構已調整'); await load(); }
+                  catch (e: any) { say('套用失敗：' + e.message); }
+                }}>接受（套用新結構）</button>
+                <button className="icon-btn text-sm" onClick={async () => {
+                  await api(`/api/proposals/${p.id}/reject`, { method: 'POST' }); say('已退回'); await load();
+                }}>拒絕</button>
+              </div>
+            </div>
+          ))}
+
+          {cardCreateProposals.filter((p) => p.target_id === sel.id).map((p) => (
+            <div key={p.id} className="panel p-4 grid gap-2" style={{ borderLeft: '3px solid var(--amber, #d9a24a)' }}>
+              <div className="label" style={{ color: 'var(--amber, #d9a24a)' }}>
+                ✍ 新人物卡提案：本章正文出現的新角色（接受才會建卡）
+              </div>
+              <b style={{ fontFamily: 'var(--font-serif)' }}>
+                {p.payload.name}
+                {p.payload.aliases?.length > 0 && <span className="hint"> · 別名：{p.payload.aliases.join('、')}</span>}
+              </b>
+              <ul className="text-sm grid gap-1 pl-4 list-disc">
+                {(p.payload.facts ?? []).map((f: any, i: number) => <li key={i}>{f.text}</li>)}
+              </ul>
+              {(p.payload.facts ?? []).length === 0 && <p className="hint text-xs">（正文只帶出名字，暫無可佐證的事實）</p>}
+              <div className="flex gap-2">
+                <button className="btn-primary text-sm py-1.5" onClick={async () => {
+                  try { await api(`/api/proposals/${p.id}/accept`, { method: 'POST' }); say('✓ 人物卡已建立'); await load(); }
+                  catch (e: any) { say('建卡失敗：' + e.message); }
+                }}>接受（建立人物卡）</button>
+                <button className="icon-btn text-sm" onClick={async () => {
+                  await api(`/api/proposals/${p.id}/reject`, { method: 'POST' }); say('已退回'); await load();
+                }}>拒絕</button>
+              </div>
+            </div>
+          ))}
+
           <label className="grid gap-1.5">
             <span className="label">本章大綱</span>
             <textarea className="input w-full" rows={4} value={sel.outline_md}
@@ -224,10 +308,35 @@ export default function StructureWorkbench({ projectId }: { projectId: string })
           </label>
 
           <div className="grid gap-1">
-            <span className="label">拍（beats · 每拍一場戲 ≈1,100 字）</span>
+            <div className="flex items-center justify-between">
+              <span className="label">拍（beats · 每拍一場戲 ≈2,000 字）</span>
+              <button className="icon-btn text-sm" title="以本章大綱為準，AI 重出整套拍（出提案，接受才換）"
+                onClick={async () => {
+                  say('⟳ AI 依大綱重生拍中…');
+                  try {
+                    const j = await api(`/api/chapters/${sel.id}/regen-beats`, { method: 'POST' });
+                    say(j.data.proposals?.length ? '✓ 重生拍提案已出——下方審核卡收/退' : 'AI 認為現有拍已符合大綱，未出提案');
+                    await load();
+                    await selectChapter(sel.id);
+                  } catch (e: any) { say('重生失敗：' + e.message); }
+                }}>⟳ 重生各拍（依大綱）</button>
+            </div>
             {sel.beats.map((b, i) => (
-              <div key={i} className="fact-row">
-                <span className="hint meta-num w-10 shrink-0 pt-0.5">{sel.display_no}-{b.no}</span>
+              <div key={i} className={`fact-row ${dragBeat === i ? 'opacity-40' : ''}`} draggable
+                onDragStart={() => setDragBeat(i)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => {
+                  if (dragBeat === null || dragBeat === i) { setDragBeat(null); return; }
+                  const arr = [...sel.beats];
+                  const [moved] = arr.splice(dragBeat, 1);
+                  arr.splice(i, 0, moved);
+                  const renum = arr.map((x, j) => ({ ...x, no: j + 1 }));
+                  setDragBeat(null);
+                  patchSel({ beats: renum }); // 存檔＝拍表變動，大綱確認會自動退回（要重新確認）
+                }}
+                onDragEnd={() => setDragBeat(null)}
+                title="拖曳可調整拍的順序">
+                <span className="hint meta-num w-10 shrink-0 pt-0.5" style={{ cursor: 'grab' }}>⠿ {sel.display_no}-{b.no}</span>
                 <input className="input w-full flex-1" value={b.summary}
                   onChange={(e) => setSel({ ...sel, beats: sel.beats.map((x, j) => j === i ? { ...x, summary: e.target.value } : x) })}
                   onBlur={(e) => setBeat(i, { summary: e.target.value })} />

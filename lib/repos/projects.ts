@@ -1,6 +1,6 @@
 import { pool } from '@/lib/db';
 
-export type Project = { id: string; name: string; status: string; params: any; created_at: string };
+export type Project = { id: string; name: string; status: string; params: any; created_at: string; total_chars: number };
 
 export async function createProject(x: { name: string; lengthPlan?: unknown }): Promise<Project> {
   const r = await pool.query(
@@ -10,8 +10,17 @@ export async function createProject(x: { name: string; lengthPlan?: unknown }): 
   return r.rows[0];
 }
 
+// 累計字數（拍/章/書全域需求）：各卡片旁補「已寫 X 萬字」，加總非封存章 body_md。
 export async function listProjects(): Promise<Project[]> {
-  return (await pool.query(`select * from projects where status='active' order by created_at desc`)).rows;
+  return (
+    await pool.query(
+      `select p.*, coalesce((
+         select sum(char_length(c.body_md)) from chapters c
+         where c.project_id = p.id and c.status <> 'archived'
+       ), 0)::int as total_chars
+       from projects p where p.status='active' order by p.created_at desc`,
+    )
+  ).rows;
 }
 
 export async function getProject(id: string): Promise<Project | null> {

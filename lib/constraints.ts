@@ -17,7 +17,7 @@ export function tierOf(evidence: any): Tier {
 }
 
 export type GatedFact = {
-  factId: string; cardId: string; card: string; type: string;
+  factId: string; cardId: string; card: string; type: string; stars?: number;
   text: string; tags: string[]; tier: Tier;
   gated: boolean; revealAtTitle?: string; // gated=true 時才有 revealAtTitle
 };
@@ -45,13 +45,48 @@ export async function selectFacts(cardIds: string[], curSortKey: string): Promis
     for (const f of card.facts) {
       const gate = await isGated(f.reveal_at_chapter_id, curSortKey);
       out.push({
-        factId: f.id, cardId: card.id, card: card.title, type: card.type,
+        factId: f.id, cardId: card.id, card: card.title, type: card.type, stars: (card as any).fields?.stars ?? 0,
         text: f.text, tags: f.tags, tier: tierOf(f.evidence),
         gated: gate.gated, revealAtTitle: gate.revealAtTitle,
       });
     }
   }
   return out;
+}
+
+export type NotYetIntroduced = { cardId: string; title: string; aliases: string[] };
+
+/** 未登場硬閘（2026-07-14 老爹拍：AI 一直生成還沒登場的東西）：canon 的物品／術語／傳說／
+ * 陣營卡，若「全部」active 事實都被隱線（揭曉章排序在本章之後），代表這張卡在本章的世界裡
+ * 還完全沒有立足點——回傳給呼叫端注入鐵律禁提及。零 active 事實的卡不算數（沒東西可比對）。 */
+export async function listNotYetIntroduced(projectId: string, curSortKey: string): Promise<NotYetIntroduced[]> {
+  const cards = (
+    await pool.query(
+      `select id, title, aliases from cards where project_id=$1 and status='canon' and type in ('object','term','lore','faction')`,
+      [projectId],
+    )
+  ).rows as { id: string; title: string; aliases: string[] }[];
+
+  const out: NotYetIntroduced[] = [];
+  for (const c of cards) {
+    const card = await getCardWithFacts(c.id);
+    if (!card || card.facts.length === 0) continue; // 零事實不算「尚未登場」，沒東西可比對
+    let allGated = true;
+    for (const f of card.facts) {
+      const gate = await isGated(f.reveal_at_chapter_id, curSortKey);
+      if (!gate.gated) { allGated = false; break; }
+    }
+    if (allGated) out.push({ cardId: card.id, title: card.title, aliases: card.aliases ?? [] });
+  }
+  return out;
+}
+
+/** 未登場硬閘訊息組字：assembler／restructure-chapters／insert-chapter 三處注入同一句鐵律，
+ * 單一組字實作（同 §4 約束包單一實作精神），不各自重寫措辭。 */
+export function notYetIntroducedLine(list: NotYetIntroduced[]): string {
+  if (list.length === 0) return '';
+  const names = list.map((n) => [n.title, ...n.aliases].filter(Boolean).join('/')).join('、');
+  return `【尚未登場】以下事物在本章的世界裡還不存在，正文絕對不可提及其名或概念：${names}`;
 }
 
 /** 本章所有拍 card_refs 聯集去重（供 GET constraints 用；單拍生成用 beat.card_refs 本身，不走這裡）。 */

@@ -12,10 +12,10 @@ type Ctx = { params: Promise<{ id: string }> };
 // 外部提案門（2026-07-12 老爹拍半自動協作後補）：墨等外部 LLM 接口把生成 JSON 回交系統的唯一入口。
 // 收發對等（§20.7）：kind 與 payload 用 discriminated union 鎖死，查無 kind 進不來。
 const SubmitProposalSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('text-append'), targetId: z.string().uuid(), payload: z.object({ text: z.string().min(1) }).strict() }),
+  z.object({ kind: z.literal('text-append'), targetId: z.string().uuid(), payload: z.object({ text: z.string().min(1), beat_no: z.number().int().optional() }).strict() }),
   z.object({
     kind: z.literal('text-revision'), targetId: z.string().uuid(),
-    payload: z.object({ anchor_quote: z.string().min(1), replacement: z.string() }).strict(),
+    payload: z.object({ anchor_quote: z.string().min(1), replacement: z.string(), beat_no: z.number().int().optional() }).strict(),
   }),
 ]);
 

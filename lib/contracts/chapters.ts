@@ -4,6 +4,7 @@ export const BeatSchema = z
   .object({
     no: z.number().int().positive(),
     summary: z.string().min(1),
+    recap: z.string().optional(), // 拍後摘要（衍生資料）——2026-07-14 修：含 recap 的章改拍被 strict 契約 400 擋
     scene: z.string().optional(),
     card_refs: z.array(z.string().uuid()).optional(),
     tags: z.array(z.string()).optional(),

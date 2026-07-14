@@ -1,13 +1,13 @@
 import { pool } from '@/lib/db';
 import { getChapter, listChapters, type Chapter, type Beat } from '@/lib/repos/chapters';
 import { searchProject } from '@/lib/rag';
-import { selectFacts, type GatedFact } from '@/lib/constraints';
+import { matchCardsByName, selectFacts, listNotYetIntroduced, notYetIntroducedLine, type GatedFact } from '@/lib/constraints';
 import type { Embedder } from '@/lib/gemini';
 
 // §7 六層組裝器：鐵律→結構→設定→前文→檢索（暗流層 M2 隨時間線）。
 // 字元預算逐層，超出砍最低優先層並記錄（context-preview 全透明）。
 
-const BUDGET = { rules: 2400, style: 1800, structure: 1500, cards: 3200, prior: 1000, rag: 1800, foreshadow: 800, priorSummary: 1500 };
+const BUDGET = { rules: 2400, style: 1800, structure: 1500, cards: 5200, prior: 1000, rag: 1800, foreshadow: 800, priorSummary: 1500 }; // cards 3200→5200：北關5條決律曾被截尾（2026-07-14）
 
 export type AssembleReport = {
   layers: { name: string; chars: number; content: string }[];
@@ -32,6 +32,11 @@ export async function assembleDraftBeat(x: {
   const dropped: string[] = [];
   const layers: AssembleReport['layers'] = [];
 
+  // 每拍目標字數＝該書篇幅計畫的 wordsPerBeat；2026-07-13 老爹拍「一拍約 2,000 很 OK」→ 無計畫時默認 2000
+  const wpb = (
+    await pool.query(`select coalesce((params->'length_plan'->>'wordsPerBeat')::int, 2000) as wpb from projects where id=$1`, [ch.project_id])
+  ).rows[0]?.wpb ?? 2000;
+
   // ── 第1層 鐵律（rule 卡全量，不可砍）＋風格（style 卡） ──
   const ruleCards = await pool.query(
     `select c.title, coalesce(string_agg(f.text, E'\n' order by f.sort_key), c.notes_md) as body
@@ -50,6 +55,9 @@ export async function assembleDraftBeat(x: {
     styleCards.rows.map((r) => `${r.facts}\n範文（模仿節奏與密度，勿抄句）：\n${r.notes_md}`).join('\n---\n') || '（未設風格卡：以乾淨的現代中文長篇敘事體寫）',
     BUDGET.style, dropped, '風格層',
   );
+
+  // 未登場硬閘（2026-07-14）：programmatic gate，不占字元預算、不可砍——跟鐵律同一優先度。
+  const notYetLine = notYetIntroducedLine(await listNotYetIntroduced(ch.project_id, ch.sort_key));
 
   // ── 前情摘要層（分層摘要——長篇記憶；本卷之前各卷的濃縮摘要，卷內或無卷則不顯示） ──
   let priorSummaryBlock = '（無前情摘要）';
@@ -77,25 +85,43 @@ export async function assembleDraftBeat(x: {
   const beats: Beat[] = ch.beats ?? [];
   const bi = beats.findIndex((b) => b.no === x.beat.no);
   const nextBeat = bi >= 0 && bi < beats.length - 1 ? beats[bi + 1] : null;
+  // 拍後摘要（2026-07-14）：上一章結尾實際發生了什麼，比 outline_md 的原計畫更可靠——有就附上。
+  const prevRecap = [...(prev?.beats ?? [])].reverse().find((b) => b.recap)?.recap;
   const structure = [
     `本書位置：第 ${displayNo} 章〈${ch.title}〉`,
-    prev ? `上一章〈${prev.title}〉大綱：${prev.outline_md?.slice(0, 120) || '（無）'}` : '（本章是全書第一章）',
+    prev
+      ? `上一章〈${prev.title}〉大綱：${prev.outline_md?.slice(0, 120) || '（無）'}${prevRecap ? `｜結尾拍後摘要：${prevRecap.slice(0, 150)}` : ''}`
+      : '（本章是全書第一章）',
     next ? `下一章〈${next.title}〉大綱：${next.outline_md?.slice(0, 120) || '（無）'}（僅供定位，其中事件禁止提前寫出）` : '',
     `本章大綱：${ch.outline_md || '（無）'}`,
-    `全章拍表：${beats.map((b) => `${displayNo}-${b.no} ${b.summary}`).join('；')}`,
+    `全章拍表：${beats.map((b) => `${displayNo}-${b.no} ${b.summary}${b.recap ? `（拍後摘要：${b.recap.slice(0, 120)}）` : ''}`).join('；')}`,
     `【本拍 ${displayNo}-${x.beat.no}】${x.beat.summary}${x.beat.scene ? `　場景＝${x.beat.scene}` : ''}`,
     nextBeat ? `下一拍預告（勿寫入）：${displayNo}-${nextBeat.no} ${nextBeat.summary}` : '（本拍是本章最後一拍，收章尾）',
   ].filter(Boolean).join('\n');
 
   // ── 第3層 設定（拍綁卡事實條＋條級隱線標記，事實選取共用 lib/constraints.ts §4） ──
-  const beatFacts = await selectFacts((x.beat.card_refs ?? []).slice(0, 5), ch.sort_key);
-  const byCard = new Map<string, { title: string; lines: string[] }>();
+  // 2026-07-14 老爹「到底有沒有注入給AI」事故：生成單拍原本只認 beat.card_refs——系統排的拍沒綁
+  // 標籤，設定卡層整個空轉（北關鐵證零注入）。7/12 只修了審查站與檢視 API，漏了生成引擎本體。
+  // 取卡＝refs ∪ 名字/別名比對（章標題＋大綱＋本拍＋本次額外指令），與 constraints/checker 同一語意。
+  // 2026-07-16 老爹「反饋點名換人物沒生效」事故：instruction（照矛盾/照反饋重寫塞的文字）原本沒
+  // 進比對材料——老爹在反饋欄點名的角色卡完全沒被取卡，模型自然無事實可寫。matchCardsByName
+  // 本來就吃「多段文字」陣列（單一實作，restructure-chapters 的 instruction 早就這樣傳），這裡補
+  // 上 x.instruction 即可，不必另開分叉；instruction 為空時行為完全不變。
+  const nameHits = await matchCardsByName(ch.project_id, [ch.title, ch.outline_md, x.beat.summary, x.instruction]);
+  const beatFacts = await selectFacts([...(x.beat.card_refs ?? []), ...nameHits].slice(0, 12), ch.sort_key);
+  // 星級排序：高星卡先進預算——被 clip 截尾時犧牲的是低星卡，鐵證級決律不再被砍（2026-07-14）
+  beatFacts.sort((x1, x2) => (x2.stars ?? 0) - (x1.stars ?? 0));
+  const byCard = new Map<string, { title: string; lines: string[]; skipped: number }>();
   for (const f of beatFacts) {
-    if (!byCard.has(f.cardId)) byCard.set(f.cardId, { title: f.card, lines: [] });
-    byCard.get(f.cardId)!.lines.push(`- ${revealMarker(f)}${f.text}`);
+    if (!byCard.has(f.cardId)) byCard.set(f.cardId, { title: f.card, lines: [], skipped: 0 });
+    const g = byCard.get(f.cardId)!;
+    // 每卡上限 8 條——防單卡（如主角大卡被大綱字樣誤命中）獨佔預算、把別卡鐵證擠出視野（2026-07-14 北關事故）
+    if (g.lines.length >= 8) { g.skipped++; continue; }
+    g.lines.push(`- ${revealMarker(f)}${f.text}`);
   }
   let cardsBlock = '';
-  for (const { title, lines } of byCard.values()) cardsBlock += `【${title}】\n${lines.join('\n')}\n`;
+  for (const { title, lines, skipped } of byCard.values())
+    cardsBlock += `【${title}】\n${lines.join('\n')}${skipped ? `\n（另 ${skipped} 條略）` : ''}\n`;
   cardsBlock = clip(cardsBlock || '（本拍未綁定設定卡）', BUDGET.cards, dropped, '設定層');
 
   // ── 第4層 前文（本章尾 verbatim；空章用前章尾） ──
@@ -147,10 +173,11 @@ export async function assembleDraftBeat(x: {
   const system = [
     `你是這本小說的職業代筆。只輸出小說正文——不輸出標題、解說、任何 markdown 記號。`,
     `═══ 一、敘事鐵律（絕對優先，違反即廢稿）═══`, clip(rules, BUDGET.rules, dropped, '鐵律層'),
+    notYetLine,
     `═══ 二、文風規範 ═══`, style,
     `═══ 三、輸出規格 ═══`,
-    `只寫【本拍】，目標 1,100 字（±20%），寫到拍尾自然收，不越入下一拍。接續「直接前文」最後一句，不重複已寫內容。凡標〔隱線〕的內容你必須知道但讀者文字絕不可明示。`,
-  ].join('\n');
+    `只寫【本拍】，目標 ${wpb.toLocaleString()} 字（±20%），寫到拍尾自然收，不越入下一拍。接續「直接前文」最後一句，不重複已寫內容。凡標〔隱線〕的內容你必須知道但讀者文字絕不可明示。`,
+  ].filter(Boolean).join('\n');
 
   const user = [
     `═══ 前情摘要 ═══`, priorSummaryBlock,
@@ -164,7 +191,7 @@ export async function assembleDraftBeat(x: {
   ].filter(Boolean).join('\n\n');
 
   layers.push(
-    { name: '鐵律+風格', chars: rules.length + style.length, content: rules + '\n' + style },
+    { name: '鐵律+風格', chars: rules.length + notYetLine.length + style.length, content: [rules, notYetLine, style].filter(Boolean).join('\n') },
     { name: '前情摘要', chars: priorSummaryBlock.length, content: priorSummaryBlock },
     { name: '結構', chars: structure.length, content: structure },
     { name: '設定卡', chars: cardsBlock.length, content: cardsBlock },

@@ -19,6 +19,9 @@ const KIND_LABEL: Record<string, string> = {
   'text-append': '新寫段落',
   'text-revision': '修訂',
   'chapter-split': '拆章',
+  'chapter-insert': '插入新章',
+  'chapter-restructure': '跨章結構重整',
+  'card-create': '新人物卡',
 };
 
 async function api(path: string, init?: RequestInit) {
@@ -154,7 +157,9 @@ function ProposalCard({ p }: { p: Proposal }) {
     try {
       await api(`/api/proposals/${p.id}/accept`, { method: 'POST' });
       setState('applied');
-      if (p.kind === 'chapter-split') setTimeout(() => location.reload(), 500);
+      // 2026-07-13 老爹「寫已套用但左邊主文看不到」：dock 與寫作頁是兩個元件，套用後廣播讓寫作頁重載
+      window.dispatchEvent(new CustomEvent('story:chapter-updated', { detail: { chapterId: (p as any).target_id } }));
+      if (p.kind === 'chapter-split' || p.kind === 'chapter-insert' || p.kind === 'chapter-restructure') setTimeout(() => location.reload(), 500);
     } catch (e: any) { setState('error'); setErr(e.message); }
   }
   async function reject() {
@@ -172,6 +177,24 @@ function ProposalCard({ p }: { p: Proposal }) {
           <div><b>{p.payload.chapter_b.title}</b><span className="hint"> · {p.payload.chapter_b.beats.length} 拍</span></div>
           {p.payload.new_plot_points?.length > 0 && <div className="hint">新增伏筆 {p.payload.new_plot_points.length} 條</div>}
           {p.payload.seam_note && <div className="hint">{p.payload.seam_note}</div>}
+        </div>
+      ) : p.kind === 'chapter-insert' ? (
+        <div className="grid gap-1 text-sm">
+          <div><b>新章：{p.payload.title}</b><span className="hint"> · {p.payload.beats?.length ?? 0} 拍</span></div>
+          <div className="hint whitespace-pre-wrap">{p.payload.outline_md}</div>
+        </div>
+      ) : p.kind === 'chapter-restructure' ? (
+        <div className="grid gap-1 text-sm">
+          <div><b>{p.payload.title}</b><span className="hint"> · {p.payload.beats?.length ?? 0} 拍</span></div>
+          <div className="hint">{p.payload.reason}</div>
+          <div className="hint whitespace-pre-wrap">{p.payload.outline_md}</div>
+        </div>
+      ) : p.kind === 'card-create' ? (
+        <div className="grid gap-1 text-sm">
+          <div><b>{p.payload.name}</b>{p.payload.aliases?.length > 0 && <span className="hint"> · 別名：{p.payload.aliases.join('、')}</span>}</div>
+          <ul className="grid gap-1 pl-4 list-disc">
+            {(p.payload.facts ?? []).map((f: any, i: number) => <li key={i}>{f.text}</li>)}
+          </ul>
         </div>
       ) : p.kind === 'text-revision' ? (
         <>

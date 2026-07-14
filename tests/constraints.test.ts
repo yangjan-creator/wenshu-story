@@ -118,3 +118,34 @@ describe('assembler 與 constraints API 共用同一份事實選取（不得兩�
     expect(data.facts.some((f: any) => f.text === '共用驗證事實條')).toBe(true);
   });
 });
+
+// 2026-07-16 老爹 prod 實測：反饋欄點名「"尹正"、尹師」要求換人物，重寫後人物照樣錯——因為
+// instruction 只進了 draftBeat 的 prompt 本身，沒參與設定卡的名字比對取卡，該卡事實完全沒被注入。
+describe('assembleDraftBeat：instruction（照反饋/照矛盾重寫塞的文字）也要參與名字比對取卡', () => {
+  it('instruction 點名的角色卡（未掛 card_refs、標題/大綱/拍摘要都沒提到）→ 該卡事實仍被注入', async () => {
+    const card = await createCard({ projectId: pid, type: 'character', title: '尹正' });
+    await addFact({ cardId: card.id, text: '尹正的專屬事實條' });
+    await updateCard(card.id, { status: 'canon' });
+    const ch = await createChapter({ projectId: pid, title: '反饋取卡測試章' });
+    await patchChapter(ch.id, 1, { outlineMd: '大綱完全沒提到那個角色', beats: [{ no: 1, summary: '拍摘要也沒提到' }] });
+    const chNow = (await getChapter(ch.id))!;
+
+    const asm = await assembleDraftBeat({
+      chapter: chNow, beat: chNow.beats[0],
+      instruction: '這段主角要換成"尹正"，不要再寫錯的人物',
+    });
+    expect(asm.user).toContain('尹正的專屬事實條');
+  });
+
+  it('反饋/指令為空 → 行為不變：沒被任何管道點名的卡不會被注入', async () => {
+    const card = await createCard({ projectId: pid, type: 'character', title: '尹師' });
+    await addFact({ cardId: card.id, text: '尹師的專屬事實條' });
+    await updateCard(card.id, { status: 'canon' });
+    const ch = await createChapter({ projectId: pid, title: '反饋取卡對照章' });
+    await patchChapter(ch.id, 1, { outlineMd: '大綱完全沒提到那個角色', beats: [{ no: 1, summary: '拍摘要也沒提到' }] });
+    const chNow = (await getChapter(ch.id))!;
+
+    const asm = await assembleDraftBeat({ chapter: chNow, beat: chNow.beats[0] }); // 無 instruction
+    expect(asm.user).not.toContain('尹師的專屬事實條');
+  });
+});

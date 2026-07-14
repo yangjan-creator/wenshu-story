@@ -1,7 +1,8 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CARD_TYPE_META, CARD_TYPE_ORDER } from '@/lib/card-colors';
 import { isCompositionEnter } from '@/lib/ime';
+import { sortCards, type SortMode } from '@/lib/card-sort';
 
 // 卡庫工作台（Plan 02）：左=過濾+卡列表、右=卡詳情（就地編輯/事實條拖排/封存/tag/別名/升正典）。
 // §18.4：就地編輯 Enter 存 Esc 退；拖曳=HTML5 drag＋↑↓鍵盤備援（手機用按鈕）。
@@ -9,7 +10,7 @@ import { isCompositionEnter } from '@/lib/ime';
 type Fact = { id: string; text: string; tags: string[]; status: string; evidence?: any };
 type Card = {
   id: string; type: string; title: string; aliases: string[]; tags: string[];
-  status: string; version: number; fact_count?: number; facts?: Fact[];
+  status: string; version: number; fact_count?: number; facts?: Fact[]; fields?: any;
 };
 type CalibrateFinding = { factId: string; verdict: 'ok' | 'violation' | 'stale' | 'unanchored'; reason?: string };
 type CalibrateReport = { report: CalibrateFinding[]; checkedAt: string; factUpdateProposalIds: string[] };
@@ -97,6 +98,7 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
   const [cards, setCards] = useState<Card[]>([]);
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
   const [q, setQ] = useState('');
+  const [sortMode, setSortMode] = useState<SortMode>('stars');
   const [sel, setSel] = useState<Card | null>(null);
   const [creating, setCreating] = useState(false);
   const [newType, setNewType] = useState('character');
@@ -158,6 +160,23 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
     if (!sel) return;
     await api(`/api/cards/${sel.id}`, { method: 'PATCH', body: JSON.stringify(patch) });
     await Promise.all([loadCard(sel.id), loadList()]);
+  }
+  // 星級：點同一顆星再點一次＝清除（設 0）；先樂觀更新畫面，失敗回退＋提示。
+  async function setStars(n: number) {
+    if (!sel) return;
+    const cur = sel.fields?.stars ?? 0;
+    const next = n === cur ? 0 : n;
+    const prevFields = sel.fields;
+    const nextFields = { ...(sel.fields ?? {}), stars: next };
+    setSel({ ...sel, fields: nextFields });
+    try {
+      await api(`/api/cards/${sel.id}`, { method: 'PATCH', body: JSON.stringify({ fields: nextFields }) });
+      say(next > 0 ? `重要度設為 ${next} 星` : '已清除重要度');
+      await loadList();
+    } catch (e: any) {
+      setSel((s) => (s ? { ...s, fields: prevFields } : s));
+      say('設定星級失敗：' + e.message);
+    }
   }
   async function addFact(text: string): Promise<boolean> {
     if (!sel || !text.trim()) return false;
@@ -223,6 +242,7 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
 
   const facts = sel?.facts ?? [];
   const meta = sel ? CARD_TYPE_META[sel.type] : null;
+  const sortedCards = useMemo(() => sortCards(cards, sortMode), [cards, sortMode]);
 
   return (
     <div className="grid gap-6 lg:grid-cols-[340px_1fr] items-start">
@@ -238,6 +258,11 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
                   <div key={c.id} className="panel card-item p-3 flex items-center gap-2.5 opacity-60">
                     <span className="type-dot" style={{ ['--tc' as any]: m.cssVar }} />
                     <span className="flex-1 min-w-0 truncate font-semibold">{c.title}</span>
+                    {c.fields?.stars > 0 && (
+                      <span className="shrink-0 meta-num" title={`重要度 ${c.fields.stars} 星（頻率+重要度）`} style={{ color: 'var(--amber, #d9a24a)', fontSize: 12 }}>
+                        {'★'.repeat(Math.min(5, c.fields.stars))}
+                      </span>
+                    )}
                     <span className="hint meta-num shrink-0">{c.fact_count} 條</span>
                     <button className="icon-btn shrink-0" title="復原為草稿" onClick={() => restoreCard(c.id)}>復原</button>
                   </div>
@@ -263,8 +288,17 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
             </div>
             <input className="input w-full" placeholder="搜卡名 / 別名 / 事實條…" value={q}
               onChange={(e) => setQ(e.target.value)} />
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="card-sort-mode" className="hint">排序</label>
+              <select id="card-sort-mode" className="input" style={{ width: 'auto' }}
+                value={sortMode} onChange={(e) => setSortMode(e.target.value as SortMode)}>
+                <option value="stars">星數</option>
+                <option value="type">種類</option>
+                <option value="title">首字</option>
+              </select>
+            </div>
             <div className="grid gap-1.5 max-h-[62vh] overflow-y-auto pr-1">
-              {cards.map((c) => {
+              {sortedCards.map((c) => {
                 const m = CARD_TYPE_META[c.type];
                 return (
                   <button key={c.id}
@@ -312,6 +346,7 @@ export default function CardsWorkbench({ projectId, projectName }: { projectId: 
               <div className="hint mb-1">{meta.icon} {meta.label} · v{sel.version}</div>
               <EditableTitle title={sel.title} onSave={(t) => patchCard({ title: t })} />
               <AliasEditor aliases={sel.aliases} onSave={(a) => patchCard({ aliases: a })} />
+              <StarPicker stars={sel.fields?.stars ?? 0} onSet={setStars} />
             </div>
             <div className="flex gap-2 shrink-0">
               {sel.status === 'draft' ? (
@@ -410,6 +445,20 @@ function EditableTitle({ title, onSave }: { title: string; onSave: (t: string) =
   ) : (
     <h2 className="text-2xl font-black cursor-text" style={{ fontFamily: 'var(--font-serif)' }}
       onClick={() => setEditing(true)} title="點擊改名">{title}</h2>
+  );
+}
+
+/* ── 星級（可點擊 1-5 星；再點同一顆＝清除）── */
+function StarPicker({ stars, onSet }: { stars: number; onSet: (n: number) => void }) {
+  return (
+    <div className="flex items-center gap-0.5 mt-1.5" title="重要度（點擊設定）">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button key={n} type="button" className="icon-btn px-0.5" aria-label={`設為 ${n} 星`}
+          style={{ color: 'var(--amber, #d9a24a)' }} onClick={() => onSet(n)}>
+          {n <= stars ? '★' : '☆'}
+        </button>
+      ))}
+    </div>
   );
 }
 

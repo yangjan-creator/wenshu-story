@@ -1,7 +1,7 @@
 import { pool } from '@/lib/db';
 import { getModels } from '@/lib/repos/settings';
 import { geminiGenerateJson, type GenJsonFn } from '@/lib/gemini';
-import { matchCardsByName, selectFacts, unionCardRefs } from '@/lib/constraints';
+import { matchCardsByName, selectFacts, unionCardRefs, listNotYetIntroduced } from '@/lib/constraints';
 import { createProposal } from '@/lib/repos/proposals';
 import type { Chapter } from '@/lib/repos/chapters';
 
@@ -59,9 +59,23 @@ export async function runConsistencyCheck(x: {
     ];
     const facts = (await selectFacts(cardIds, x.chapter.sort_key)).filter((f) => !f.gated);
     const models = await getModels();
+
+    // 未登場硬閘（2026-07-14）：programmatic string match，不靠模型——即使 factsCount=0 也要跑，
+    // 不然「本章無設定卡事實可比對」的提案就繞過了這道閘。
+    const gateFindings: CheckFinding[] = [];
+    for (const n of await listNotYetIntroduced(x.chapter.project_id, x.chapter.sort_key)) {
+      const hitName = [n.title, ...n.aliases].find((name) => name && x.text.includes(name));
+      if (hitName) {
+        gateFindings.push({
+          factId: `not-yet:${n.cardId}`, card: n.title, verdict: 'violation',
+          quote: hitName, reason: `尚未登場：「${n.title}」在本章的世界裡還不存在，正文卻提及`,
+        });
+      }
+    }
+
     if (facts.length === 0) {
-      // factsCount=0 明寫進紀錄：這是「無事實基礎的未比對」，不是「比對通過」
-      result = { findings: [], checkedAt, model: models.checker, factUpdateProposalIds: [], factsCount: 0 } as Checks;
+      // factsCount=0 明寫進紀錄：這是「無事實基礎的未比對」，不是「比對通過」——未登場硬閘仍照跑。
+      result = { findings: gateFindings, checkedAt, model: models.checker, factUpdateProposalIds: [], factsCount: 0 } as Checks;
     } else {
       const gen = x.gen ?? geminiGenerateJson;
       // 2026-07-13 老爹拍：判準品質靠教學 prompt＋範例，不靠無腦升模型。三類各給示範，明教「體現≠矛盾」。
@@ -91,7 +105,7 @@ export async function runConsistencyCheck(x: {
         '【提案正文】', x.text,
       ].join('\n\n');
       const out = await gen({ system, user, model: models.checker, schema: FINDING_SCHEMA });
-      const findings: CheckFinding[] = [];
+      const findings: CheckFinding[] = [...gateFindings];
       const factUpdateProposalIds: string[] = [];
       for (const f of out?.findings ?? []) {
         const fact = facts.find((ff) => ff.factId === f.factId);

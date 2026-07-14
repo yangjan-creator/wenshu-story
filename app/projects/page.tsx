@@ -18,6 +18,7 @@ export default async function Projects() {
           <p className="hint mt-1">每本書一個世界，互不相擾</p>
         </div>
         <div className="flex items-center gap-3">
+          <Link href="/help" className="hint" title="使用說明">❓ 說明</Link>
           <Link href="/settings" className="hint" title="後台設定">⚙ 設定</Link>
           <Link href="/projects/new" className="btn-primary">＋ 開新書</Link>
         </div>
@@ -29,9 +30,10 @@ export default async function Projects() {
             <Link href={`/projects/${p.id}/cards`} key={p.id} className="panel card-item p-5 block">
               <div className="flex items-baseline justify-between gap-4">
                 <b className="text-lg" style={{ fontFamily: 'var(--font-serif)' }}>{p.name}</b>
-                {lp && (
-                  <span className="hint meta-num shrink-0">目標 {(lp.targetWords / 10000).toFixed(0)} 萬字</span>
-                )}
+                <span className="hint meta-num shrink-0">
+                  {p.total_chars > 0 ? `已寫 ${(p.total_chars / 10000).toFixed(1)} 萬字` : '尚未動筆'}
+                  {lp && ` / 目標 ${(lp.targetWords / 10000).toFixed(0)} 萬字`}
+                </span>
               </div>
               {lp && (
                 <p className="hint meta-num mt-1.5">
